@@ -790,6 +790,7 @@ AI 전사 성공(app/actions/transcribe.ts: transcribeEngine·transcribeAndSumma
 [전역 Library] /admin/assets(슈퍼어드민) — 분과 타겟(specialty)·분류 발행 → consult_assets(institution_id null)
   분과: lib/specialties.ts(SPECIALTIES·분과별 기본 분류) · EO clinic_type→institutions.type 자동 동기화(sync-master)
 [기관 Library] 설정→상담 자료 'Library 관리'(업로드·숨김·삭제)
+[여러 장·폴더 올리기(spec 044)] Library 관리 상단 BulkUpload: 폴더 드롭/선택 → 사진만·내용 해시 중복 1장·제목=파일명(6자리↑ 숫자 제거) → 한 장씩 압축→createConsultAsset → 폴더 이름 카테고리 찾기/생성→addAssetsToCategory
 [큐레이션] 설정→상담 자료 2패널: 카테고리(그릇) 구성 → 'Library 브라우저'([우리 기관][Carelog 제공]+분류·검색)에서 골라 담기
   → consult_asset_categories + category_items(복수 담기 허용)
 [픽커] 기본=기관 카테고리 뷰(큐레이션 순서) · '전체 Library' 탭(출처 구분·분류·검색) · 미구성 기관은 Library 폴백

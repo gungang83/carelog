@@ -219,6 +219,7 @@ export function ConsultAssetsManager({
 
       {/* ── 우리 기관 Library 관리 (업로드·숨김·삭제) ─────────────────── */}
       <LibrarySection
+        onCategoryCreated={(id) => setSelectedCatId(id)}
         onChanged={() => {
           void refreshCategories();
           router.refresh();
@@ -354,9 +355,11 @@ function LibraryBrowser({
 function LibrarySection({
   initialAssets,
   onChanged,
+  onCategoryCreated,
 }: {
   initialAssets: ConsultAsset[];
   onChanged: () => void;
+  onCategoryCreated: (id: string) => void;
 }) {
   const [assets, setAssets] = useState<ConsultAsset[]>(initialAssets);
   const [open, setOpen] = useState(false);
@@ -448,6 +451,14 @@ function LibrarySection({
       </button>
       {open && (
         <div className="space-y-3 border-t border-slate-100 px-4 py-4">
+          <BulkUpload
+            existingTitles={new Set(assets.map((a) => a.title))}
+            onUploaded={(added) => setAssets((prev) => [...added, ...prev])}
+            onDone={(catId) => {
+              if (catId) onCategoryCreated(catId);
+              onChanged();
+            }}
+          />
           <div className="flex items-center gap-2">
             <div className="flex gap-1">
               {(["image", "video"] as const).map((m) => (
@@ -521,6 +532,299 @@ function LibrarySection({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+// ── 여러 장 · 폴더 한 번에 올리기 (spec 044) ──
+//   Drive 등에서 내려받은 폴더를 통째로 고르거나 끌어다 놓으면: 이미지 아닌 파일(.url·.txt 등) 제외,
+//   내용이 같은 사진(사본) 1장만, 이미 같은 제목이 있으면 건너뜀(재시도 안전) → 파일명=제목 →
+//   한 장씩 압축·등록 → (선택) 폴더 이름 카테고리에 순서대로 담기(하위 폴더가 여럿이면 폴더마다). DB 변경 없음.
+type RawFile = { file: File; dir: string };
+type BulkItem = { file: File; dir: string; title: string; skip?: "dup" | "exists" };
+
+const IMAGE_EXT: Record<string, string> = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
+  gif: "image/gif", heic: "image/heic", bmp: "image/bmp",
+};
+
+/** 파일명 → 제목. 확장자·밑줄 정리 + 6자리 이상 숫자(차트번호·날짜·시각) 제거 — 공개 저장소라 환자 번호 노출 방지.
+ *  "11"·"a"·"T10"처럼 이름만으론 뜻이 없으면 폴더 이름을 앞에 붙임(폴더 간 같은 이름 충돌 방지). */
+function titleFromFileName(name: string, dir: string): string {
+  const base = name
+    .replace(/\.(jpe?g|png|webp|gif|heic|bmp)(의 사본| \(\d+\)| - 복사본)?$/i, "")
+    .replace(/\.[^.\s]{1,5}$/, "");
+  const cleaned = base
+    .replace(/[_]+/g, " ")
+    .replace(/(^|\s)\d{6,}(?=\s|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const title = cleaned || base || name;
+  const meaningless = !/[가-힣]/.test(title) && title.length <= 6;
+  return meaningless && dir ? `${dir} ${title}` : title;
+}
+
+/** 이미지 MIME 보정 — "구치부.jpg의 사본"처럼 확장자가 깨진 파일도 이미지로 인식. */
+function asImageFile(f: File): File | null {
+  if (f.type.startsWith("image/")) return f;
+  const m = f.name.toLowerCase().match(/\.(jpe?g|png|webp|gif|heic|bmp)/);
+  if (!m) return null;
+  return new File([f], f.name, { type: IMAGE_EXT[m[1]] ?? "image/jpeg" });
+}
+
+async function fileHash(f: File): Promise<string> {
+  try {
+    const buf = await crypto.subtle.digest("SHA-256", await f.arrayBuffer());
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return `${f.size}:${f.name}`;
+  }
+}
+
+/** 상대 경로("치경부/a.jpg", "Crown/PFM/16.jpg") → 바로 위 폴더 이름. */
+function parentDir(relPath: string): string {
+  const parts = relPath.split("/").filter(Boolean);
+  return parts.length >= 2 ? parts[parts.length - 2] : "";
+}
+
+/** 브라우저 드롭 — 폴더째 놓아도 안쪽 파일까지 읽음. */
+async function filesFromDrop(dt: DataTransfer): Promise<RawFile[]> {
+  const entries = Array.from(dt.items)
+    .map((it) => (it as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntry | null }).webkitGetAsEntry?.())
+    .filter((e): e is FileSystemEntry => !!e);
+  if (entries.length === 0) return Array.from(dt.files).map((file) => ({ file, dir: "" }));
+  const out: RawFile[] = [];
+  const walk = async (e: FileSystemEntry): Promise<void> => {
+    if (e.isFile) {
+      const file = await new Promise<File>((res, rej) => (e as FileSystemFileEntry).file(res, rej));
+      out.push({ file, dir: parentDir(e.fullPath) });
+    } else if (e.isDirectory) {
+      const reader = (e as FileSystemDirectoryEntry).createReader();
+      for (;;) {
+        const batch = await new Promise<FileSystemEntry[]>((res, rej) => reader.readEntries(res, rej));
+        if (batch.length === 0) break;
+        for (const c of batch) await walk(c);
+      }
+    }
+  };
+  for (const e of entries) await walk(e);
+  return out;
+}
+
+function fromInput(list: FileList | null): RawFile[] {
+  return Array.from(list ?? []).map((file) => ({
+    file,
+    dir: parentDir((file as File & { webkitRelativePath?: string }).webkitRelativePath ?? ""),
+  }));
+}
+
+function BulkUpload({
+  existingTitles,
+  onUploaded,
+  onDone,
+}: {
+  existingTitles: Set<string>;
+  onUploaded: (added: ConsultAsset[]) => void;
+  onDone: (categoryId: string | null) => void;
+}) {
+  const [items, setItems] = useState<BulkItem[]>([]);
+  const [ignored, setIgnored] = useState(0);
+  const [category, setCategory] = useState<string>("general");
+  const [catName, setCatName] = useState("");
+  const [toCat, setToCat] = useState(true);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [result, setResult] = useState("");
+  const [error, setError] = useState("");
+  const [dragOver, setDragOver] = useState(false);
+  const filesRef = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
+  const busy = progress !== null;
+
+  useEffect(() => {
+    // webkitdirectory 는 React 타입에 없어 직접 지정
+    folderRef.current?.setAttribute("webkitdirectory", "");
+    folderRef.current?.setAttribute("directory", "");
+  }, []);
+
+  const uploadable = items.filter((x) => !x.skip);
+  const dirs = [...new Set(uploadable.map((x) => x.dir).filter(Boolean))];
+  const perFolder = dirs.length > 1; // 하위 폴더 여럿 → 폴더마다 카테고리
+
+  const prepare = async (raw: RawFile[]) => {
+    setResult("");
+    setError("");
+    const imgs: RawFile[] = [];
+    let skipped = 0;
+    for (const r of raw) {
+      const img = asImageFile(r.file);
+      if (img) imgs.push({ file: img, dir: r.dir });
+      else skipped++;
+    }
+    imgs.sort((a, b) => a.dir.localeCompare(b.dir, "ko") || a.file.name.localeCompare(b.file.name, "ko", { numeric: true }));
+    const seen = new Set<string>();
+    const titleUse = new Map<string, number>();
+    const next: BulkItem[] = [];
+    for (const { file, dir } of imgs) {
+      const h = await fileHash(file);
+      const base = titleFromFileName(file.name, dir);
+      let title = base;
+      if (seen.has(h)) {
+        next.push({ file, dir, title, skip: "dup" });
+        continue;
+      }
+      seen.add(h);
+      const n = (titleUse.get(base) ?? 0) + 1;
+      titleUse.set(base, n);
+      if (n > 1) title = `${base} (${n})`; // 제목만 같고 다른 사진 → 번호
+      next.push(existingTitles.has(title) ? { file, dir, title, skip: "exists" } : { file, dir, title });
+    }
+    setItems(next);
+    setIgnored(skipped);
+    const ds = [...new Set(next.map((x) => x.dir).filter(Boolean))];
+    setCatName(ds.length === 1 ? ds[0] : "");
+    setToCat(ds.length > 0);
+  };
+
+  /** 카테고리 이름 → id(있으면 재사용, 없으면 생성). */
+  const ensureCategory = async (name: string, cache: Map<string, string>, failed: string[]) => {
+    if (cache.has(name)) return cache.get(name)!;
+    const c = await createAssetCategory(name);
+    if (!c.ok) {
+      failed.push(`카테고리 '${name}': ${c.message}`);
+      return null;
+    }
+    cache.set(name, c.category.id);
+    return c.category.id;
+  };
+
+  const run = async () => {
+    if (uploadable.length === 0) return;
+    setError("");
+    setResult("");
+    setProgress({ done: 0, total: uploadable.length });
+    const added: { asset: ConsultAsset; dir: string }[] = [];
+    const failed: string[] = [];
+    for (const it of uploadable) {
+      try {
+        const optimized = await compressImageFile(it.file);
+        const fd = new FormData();
+        fd.set("file", optimized);
+        fd.set("title", it.title);
+        fd.set("category", category);
+        fd.set("caption", "");
+        const r = await createConsultAsset(fd);
+        if (r.ok) added.push({ asset: r.asset, dir: it.dir });
+        else failed.push(`${it.title}: ${r.message}`);
+      } catch {
+        failed.push(`${it.title}: 업로드 실패`);
+      }
+      setProgress((p) => (p ? { ...p, done: p.done + 1 } : p));
+    }
+    if (added.length) onUploaded(added.map((x) => x.asset));
+
+    let lastCatId: string | null = null;
+    const catNames: string[] = [];
+    if (toCat && added.length) {
+      // 폴더별(여럿) 또는 하나의 이름으로 묶기
+      const groups = new Map<string, string[]>();
+      for (const x of added) {
+        const name = (perFolder ? x.dir : catName).trim();
+        if (!name) continue;
+        groups.set(name, [...(groups.get(name) ?? []), x.asset.id]);
+      }
+      if (groups.size) {
+        const cache = new Map((await listCategoriesForManage()).map((c) => [c.name, c.id] as const));
+        for (const [name, ids] of groups) {
+          const catId = await ensureCategory(name, cache, failed);
+          if (!catId) continue;
+          const a = await addAssetsToCategory(catId, ids);
+          if (!a.ok) failed.push(`'${name}'에 담기: ${a.message}`);
+          else {
+            lastCatId = catId;
+            catNames.push(name);
+          }
+        }
+      }
+    }
+    setProgress(null);
+    setItems([]);
+    const catText = catNames.length === 1 ? ` · '${catNames[0]}' 카테고리에 담음` : catNames.length > 1 ? ` · 카테고리 ${catNames.length}개에 나눠 담음` : "";
+    setResult(
+      `${added.length}장 올렸습니다${catText}.` +
+        (failed.length ? ` 실패 ${failed.length}건 — 같은 폴더를 다시 올리면 실패한 것만 이어서 올라갑니다.` : ""),
+    );
+    if (failed.length) setError(failed.slice(0, 5).join("\n"));
+    if (filesRef.current) filesRef.current.value = "";
+    if (folderRef.current) folderRef.current.value = "";
+    onDone(lastCatId);
+  };
+
+  return (
+    <div
+      onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        if (busy) return;
+        void filesFromDrop(e.dataTransfer).then(prepare);
+      }}
+      className={`rounded-xl border-2 border-dashed p-3 transition ${dragOver ? "border-sky-400 bg-sky-50" : "border-slate-200 bg-slate-50/60"}`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-semibold text-slate-700">여러 장 한 번에 올리기</span>
+        <span className="text-xs text-slate-400">폴더를 여기에 끌어다 놓거나</span>
+        <button type="button" disabled={busy} onClick={() => folderRef.current?.click()}
+          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50">폴더 선택</button>
+        <button type="button" disabled={busy} onClick={() => filesRef.current?.click()}
+          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50">사진 여러 장 선택</button>
+      </div>
+      <input ref={filesRef} type="file" accept="image/*" multiple className="sr-only"
+        onChange={(e) => void prepare(fromInput(e.target.files))} />
+      <input ref={folderRef} type="file" multiple className="sr-only"
+        onChange={(e) => void prepare(fromInput(e.target.files))} />
+
+      {items.length > 0 && (
+        <div className="mt-3 space-y-2">
+          <ul className="max-h-56 space-y-0.5 overflow-y-auto rounded-lg bg-white p-2 text-xs">
+            {items.map((it, i) => (
+              <li key={i} className={`flex items-center gap-2 ${it.skip ? "text-slate-400" : "text-slate-700"}`}>
+                {perFolder && <span className="w-20 shrink-0 truncate text-slate-400" title={it.dir}>{it.dir}</span>}
+                <span className="min-w-0 flex-1 truncate" title={it.file.name}>{it.title}</span>
+                {it.skip === "dup" && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[10px]">같은 사진 · 건너뜀</span>}
+                {it.skip === "exists" && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[10px]">이미 있음 · 건너뜀</span>}
+              </li>
+            ))}
+          </ul>
+          <p className="text-[11px] text-slate-400">
+            제목은 파일 이름에서 만들고, 6자리 이상 숫자(차트번호·날짜)는 뺍니다.
+            {ignored > 0 && ` 사진이 아닌 파일 ${ignored}개(링크·문서 등)는 제외했습니다.`}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={category} onChange={(e) => setCategory(e.target.value)} disabled={busy}
+              className="rounded-lg border border-slate-200 px-2 py-1.5 text-sm text-slate-700" aria-label="분류">
+              {CONSULT_ASSET_CATEGORIES.map((c) => (<option key={c.id} value={c.id}>{c.label}</option>))}
+            </select>
+            <label className="flex items-center gap-1 text-xs text-slate-600">
+              <input type="checkbox" checked={toCat} disabled={busy} onChange={(e) => setToCat(e.target.checked)} />
+              {perFolder ? `폴더 이름대로 카테고리 ${dirs.length}개에 나눠 담기` : "카테고리에도 담기"}
+            </label>
+            {toCat && !perFolder && (
+              <input value={catName} onChange={(e) => setCatName(e.target.value)} disabled={busy} placeholder="카테고리 이름 (예: 치경부)"
+                className="w-40 rounded-lg border border-slate-200 px-2 py-1.5 text-sm outline-none focus:border-sky-500" />
+            )}
+            <button type="button" onClick={() => void run()} disabled={busy || uploadable.length === 0}
+              className="ml-auto rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-50">
+              {progress ? `올리는 중… ${progress.done}/${progress.total}` : `${uploadable.length}장 올리기`}
+            </button>
+            {!busy && (
+              <button type="button" onClick={() => setItems([])} className="text-xs text-slate-400 hover:text-slate-600">취소</button>
+            )}
+          </div>
+        </div>
+      )}
+      {result && <p className="mt-2 text-xs font-medium text-emerald-600">{result}</p>}
+      {error && <p className="mt-1 whitespace-pre-line text-xs text-red-500">{error}</p>}
     </div>
   );
 }

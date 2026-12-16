@@ -463,6 +463,18 @@ export const UPDATE_FEED: UpdateFeedEntry[] = [
     ],
     internal: "spec 043 · /api/auth/eo-login · lib/eo/session-relay.ts · EO 코드 변경 없음(.eo.ai.kr 쿠키 + sso-token 창구)",
   },
+  {
+    id: "2026-12-16-assets-bulk",
+    date: "2026-12-16",
+    emoji: "📚",
+    title: "설명 자료 사진을 폴더째 한 번에 올리기",
+    items: [
+      "설정 → 상담 자료 → 우리 기관 Library 관리에서 사진 여러 장이나 폴더를 끌어다 놓으면 한 번에 올라갑니다.",
+      "폴더 이름으로 카테고리가 만들어져 상담 화면 📚 자료에서 바로 골라 보여 줄 수 있습니다.",
+      "같은 사진은 한 장만 올라가고, 파일 이름 속 긴 번호(차트번호·날짜)는 제목에서 빠집니다.",
+    ],
+    internal: "spec 044 · consult-assets-manager BulkUpload(해시 중복·제목 정리·폴더별 카테고리) · DB 변경 없음 · 예미안 Drive 목록 기록",
+  },
 ];
 
 // ── 결정 상태 (DB update_feed_decisions) ──────────────────────────────
