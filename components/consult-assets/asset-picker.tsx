@@ -7,6 +7,26 @@ import { compressImageFile } from "@/lib/image/optimize";
 import { DrawEditor, type DrawResult } from "@/components/draw/draw-editor";
 import type { DrawPaper } from "@/lib/draw/doc";
 
+// spec 044 — 최근 사용 자료(이 브라우저 기준, 최대 12개). 같은 PC 직원끼리 공유돼도 무방한 편의 기능.
+const RECENT_KEY = "carelog_recent_assets";
+const RECENT_MAX = 12;
+function readRecent(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function pushRecent(id: string): void {
+  try {
+    const next = [id, ...readRecent().filter((x) => x !== id)].slice(0, RECENT_MAX);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    /* 저장 불가(사생활 모드 등) — 무시 */
+  }
+}
+
 export type AssetInsertPayload = {
   kind: "image" | "video_link";
   image_url: string | null;
@@ -28,8 +48,10 @@ export function AssetPicker({
   onClose: () => void;
 }) {
   const [data, setData] = useState<PickerData | null>(null);
-  // view: 카테고리 id 또는 "library"
+  // view: "recent" · 카테고리 id · "library"
   const [view, setView] = useState<string>("library");
+  const [recentIds, setRecentIds] = useState<string[]>([]);
+  const [openingId, setOpeningId] = useState<string | null>(null);
   const [libTab, setLibTab] = useState<"mine" | "global">("mine");
   const [libFilter, setLibFilter] = useState("all");
   const [query, setQuery] = useState("");
@@ -44,29 +66,43 @@ export function AssetPicker({
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    const recent = readRecent();
+    setRecentIds(recent);
     getPickerData()
       .then((d) => {
         setData(d);
-        if (d.categories.length > 0) setView(d.categories[0].id);
+        const known = new Set([...d.mine, ...d.global, ...d.categories.flatMap((c) => c.items.map((i) => i.asset))].map((a) => a.id));
+        if (recent.some((id) => known.has(id))) setView("recent");
+        else if (d.categories.length > 0) setView(d.categories[0].id);
       })
       .catch(() => setData({ categories: [], mine: [], global: [] }));
   }, []);
 
   const hasCategories = (data?.categories.length ?? 0) > 0;
 
+  // 최근 사용 — id → 자료(지금 볼 수 있는 것만, 다른 기관·삭제된 자료는 자연히 빠짐)
+  const recentAssets: ConsultAsset[] = useMemo(() => {
+    if (!data) return [];
+    const byId = new Map<string, ConsultAsset>();
+    for (const a of [...data.mine, ...data.global, ...data.categories.flatMap((c) => c.items.map((i) => i.asset))]) byId.set(a.id, a);
+    return recentIds.map((id) => byId.get(id)).filter((a): a is ConsultAsset => !!a);
+  }, [data, recentIds]);
+
   const visibleAssets: ConsultAsset[] = useMemo(() => {
     if (!data) return [];
     const q = query.trim().toLowerCase();
     const match = (a: ConsultAsset) => !q || a.title.toLowerCase().includes(q) || (a.caption ?? "").toLowerCase().includes(q);
+    if (view === "recent") return recentAssets.filter(match);
     if (view !== "library") {
       const cat = data.categories.find((c) => c.id === view);
       return (cat?.items ?? []).map((i) => i.asset).filter(match);
     }
     const src = libTab === "mine" ? data.mine : data.global;
     return src.filter((a) => (libFilter === "all" || a.category === libFilter) && match(a));
-  }, [data, view, libTab, libFilter, query]);
+  }, [data, view, libTab, libFilter, query, recentAssets]);
 
   const insert = (a: ConsultAsset) => {
+    pushRecent(a.id);
     onInsert({
       kind: (a.kind ?? "image") as "image" | "video_link",
       image_url: a.image_url,
@@ -81,15 +117,25 @@ export function AssetPicker({
   const openStage = async (a: ConsultAsset) => {
     if (!a.image_url || stageBusy) return;
     setStageBusy(true);
+    setOpeningId(a.id);
     setError("");
     try {
       const res = await fetch(a.image_url);
       setStage({ image: await res.blob(), ref: a.image_url });
+      pushRecent(a.id);
+      setRecentIds(readRecent());
     } catch {
       setError("이미지를 열지 못했습니다.");
     } finally {
       setStageBusy(false);
+      setOpeningId(null);
     }
+  };
+
+  // spec 044 — 자료를 누르면 바로 크게 열고 그리기(중간 미리보기 없음). 영상·그리기 미지원 화면은 미리보기.
+  const pick = (a: ConsultAsset) => {
+    if (a.kind !== "video_link" && a.image_url && onInsertAnnotated) void openStage(a);
+    else setPreview(a);
   };
 
   // spec 028 확장 — 빈 캔버스(백지·모눈·줄노트) → 바로 스테이지
@@ -133,6 +179,12 @@ export function AssetPicker({
 
         {/* 뷰 선택: 기관 카테고리(큐레이션) + 전체 Library */}
         <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-4 py-2">
+          {recentAssets.length > 0 && (
+            <button type="button" onClick={() => setView("recent")}
+              className={`rounded-full px-2.5 py-1 text-xs font-semibold transition ${view === "recent" ? "bg-amber-500 text-white" : "bg-amber-50 text-amber-700 hover:bg-amber-100"}`}>
+              🕘 최근
+            </button>
+          )}
           {(data?.categories ?? []).map((c) => (
             <button key={c.id} type="button" onClick={() => setView(c.id)}
               className={`rounded-full px-2.5 py-1 text-xs font-semibold transition ${view === c.id ? "bg-sky-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>
@@ -184,7 +236,9 @@ export function AssetPicker({
             <p className="py-10 text-center text-sm text-slate-400">불러오는 중…</p>
           ) : visibleAssets.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-400">
-              {view !== "library" ? (
+              {view === "recent" ? (
+                "최근 사용한 자료가 없습니다."
+              ) : view !== "library" ? (
                 <>이 카테고리에 담긴 자료가 없습니다.<br />설정 → 상담 자료에서 Library의 자료를 담아 구성하세요.</>
               ) : (data.mine.length + data.global.length) === 0 ? (
                 <>등록된 상담 자료가 없습니다.<br />설정 → 상담 자료에서 미리 등록하거나, 아래에서 바로 올려 쓰세요.</>
@@ -195,9 +249,12 @@ export function AssetPicker({
           ) : (
             <ul className="grid grid-cols-3 gap-3 sm:grid-cols-4">
               {visibleAssets.map((a) => (
-                <li key={`${view}-${a.id}`}>
-                  <button type="button" onClick={() => setPreview(a)}
-                    className="relative block w-full overflow-hidden rounded-xl border border-slate-200 bg-white text-left shadow-sm transition hover:border-sky-400 hover:shadow" title={a.title}>
+                <li key={`${view}-${a.id}`} className="group relative">
+                  <button type="button" onClick={() => pick(a)} disabled={stageBusy}
+                    className="relative block w-full overflow-hidden rounded-xl border border-slate-200 bg-white text-left shadow-sm transition hover:border-sky-400 hover:shadow disabled:cursor-wait" title={a.title}>
+                    {openingId === a.id && (
+                      <span className="absolute inset-0 z-[1] flex items-center justify-center bg-white/70 text-[11px] font-semibold text-teal-700">여는 중…</span>
+                    )}
                     {a.kind === "video_link" || !a.image_url ? (
                       <div className="flex h-20 w-full items-center justify-center bg-slate-800 text-2xl text-white">▶</div>
                     ) : (
@@ -211,6 +268,13 @@ export function AssetPicker({
                       <span className="absolute right-1 top-1 rounded bg-violet-500/90 px-1 text-[9px] font-semibold text-white">Carelog</span>
                     )}
                   </button>
+                  {a.kind !== "video_link" && a.image_url && onInsertAnnotated && (
+                    <button type="button" onClick={() => insert(a)} disabled={stageBusy}
+                      className="absolute left-1 top-1 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 shadow-sm ring-1 ring-slate-200 transition hover:bg-sky-50 sm:opacity-0 sm:group-hover:opacity-100"
+                      title="그리지 않고 그대로 에디터에 넣기">
+                      + 그대로
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
