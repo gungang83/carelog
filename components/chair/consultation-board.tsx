@@ -34,6 +34,7 @@ import { EngineSelector } from "@/components/chair/engine-selector";
 import { InterpreterStage } from "@/components/chair/interpreter-stage";
 import { RichTextEditor, type RichTextEditorHandle } from "@/components/rich-text-editor";
 import { PrescriptionPicker } from "@/components/chair/prescription-picker";
+import { RecentAssetsStrip } from "@/components/consult-assets/recent-assets-strip";
 import { InterdentalChart } from "@/components/care/interdental-chart";
 import { ToothViewer } from "@/components/dental/tooth-viewer";
 import { PerioEditor } from "@/components/oral/perio-editor";
@@ -1252,9 +1253,15 @@ function BoardContent({
             </div>
 
             {/* 처방 제품 — 도구 바로 아래 한 줄 */}
-            <div className="flex shrink-0 items-center gap-2">
-              <span className="shrink-0 text-xs font-semibold text-slate-500">처방</span>
-              <PrescriptionPicker bare value={prescriptions} onChange={setPrescriptions} />
+            <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-xs font-semibold text-slate-500">처방</span>
+                <PrescriptionPicker bare value={prescriptions} onChange={setPrescriptions} />
+              </div>
+              {/* spec 044 §7 — 최근 쓴 설명 자료: 누르면 바로 크게 열고 그리기 */}
+              <div className="ml-auto min-w-0">
+                <RecentAssetsStrip institutionId={institutionId} onPick={(a) => editorRef.current?.openAssets(a)} />
+              </div>
             </div>
 
             {/* 본문 — 전사·자료·그림이 모여 정리되는 곳(남은 높이를 다 쓴다) */}

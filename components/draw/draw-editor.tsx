@@ -4,7 +4,7 @@
 // 그린 것은 원본 위 "층"에 항목(DrawItem)으로 쌓인다 → 저장 시 보기용 PNG + 편집용 기록(DrawDoc)을 함께 돌려준다.
 // 다시 열면(doc) 예전 표시를 하나씩 지우거나 이어 그릴 수 있다. 원본 이미지는 건드리지 않는다.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   drawUnit,
   newDoc,
@@ -40,6 +40,11 @@ type Props = {
   requireInk?: boolean;
   onSave: (r: DrawResult) => void;
   onClose: () => void;
+  /** spec 044 — 옆(휴대폰은 아래)에 붙는 썸네일 목록. 그림을 바꿔 가며 빠르게 보여 줄 때 */
+  rail?: ReactNode;
+  /** 그린 내용이 바뀔 때마다(그림을 바꿨다 돌아와도 이어 그리도록 바깥이 기억) */
+  onDocChange?: (doc: DrawDoc) => void;
+  closeLabel?: string;
 };
 
 type Mode = string | "eraser" | "pan";
@@ -89,6 +94,9 @@ export function DrawEditor({
   requireInk,
   onSave,
   onClose,
+  rail,
+  onDocChange,
+  closeLabel = "취소",
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const baseCanvas = useRef<HTMLCanvasElement>(null);
@@ -161,6 +169,13 @@ export function DrawEditor({
   }, []);
 
   const unit = doc ? drawUnit(doc.base) : 1;
+
+  // 그린 내용 바깥에 알리기(콜백은 ref로 — 매 렌더 새 함수여도 반복 호출 안 함)
+  const onDocChangeRef = useRef(onDocChange);
+  onDocChangeRef.current = onDocChange;
+  useEffect(() => {
+    if (doc) onDocChangeRef.current?.({ ...doc, items });
+  }, [doc, items]);
 
   // ── 화면 맞춤 크기 ────────────────────────────────────────────
   useEffect(() => {
@@ -462,7 +477,7 @@ export function DrawEditor({
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/80 p-4">
-      <div className="flex h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl" style={{ maxHeight: "95vh" }}>
+      <div className={`flex h-full w-full ${rail ? "max-w-6xl" : "max-w-5xl"} flex-col overflow-hidden rounded-2xl bg-white shadow-2xl`} style={{ maxHeight: "95vh" }}>
         {/* header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-sky-100 px-5 py-3">
           <span className="text-sm font-semibold text-slate-800">{title}</span>
@@ -488,7 +503,7 @@ export function DrawEditor({
               onClick={onClose}
               className="rounded-lg border border-sky-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-sky-50"
             >
-              취소
+              {closeLabel}
             </button>
             <button
               type="button"
@@ -593,8 +608,12 @@ export function DrawEditor({
           </div>
         </div>
 
-        {/* canvas area */}
-        <div ref={wrapRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-slate-200">
+        {/* canvas area (+ 썸네일 목록) */}
+        <div className="flex min-h-0 flex-1 flex-col-reverse sm:flex-row">
+        {rail && (
+          <div className="relative flex h-24 shrink-0 flex-col border-t border-slate-200 bg-white sm:h-auto sm:w-32 sm:border-r sm:border-t-0">{rail}</div>
+        )}
+        <div ref={wrapRef} className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-slate-200">
           {loadError ? (
             <p className="text-sm text-red-600">{loadError}</p>
           ) : !doc ? (
@@ -638,6 +657,7 @@ export function DrawEditor({
               onBlur={commitDraft}
             />
           )}
+        </div>
         </div>
       </div>
     </div>

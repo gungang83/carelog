@@ -5,27 +5,8 @@ import { CONSULT_ASSET_CATEGORIES, categoryLabel, type ConsultAsset, type Picker
 import { getPickerData, createConsultAsset } from "@/app/actions/consult-assets";
 import { compressImageFile } from "@/lib/image/optimize";
 import { DrawEditor, type DrawResult } from "@/components/draw/draw-editor";
-import type { DrawPaper } from "@/lib/draw/doc";
-
-// spec 044 — 최근 사용 자료(이 브라우저 기준, 최대 12개). 같은 PC 직원끼리 공유돼도 무방한 편의 기능.
-const RECENT_KEY = "carelog_recent_assets";
-const RECENT_MAX = 12;
-function readRecent(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-function pushRecent(id: string): void {
-  try {
-    const next = [id, ...readRecent().filter((x) => x !== id)].slice(0, RECENT_MAX);
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
-  } catch {
-    /* 저장 불가(사생활 모드 등) — 무시 */
-  }
-}
+import type { DrawDoc, DrawPaper } from "@/lib/draw/doc";
+import { pruneRecentAssets, pushRecentAsset, readRecentAssets, RECENT_EVENT, type RecentAsset } from "@/lib/consult-assets-recent";
 
 export type AssetInsertPayload = {
   kind: "image" | "video_link";
@@ -42,67 +23,82 @@ export function AssetPicker({
   onInsert,
   onInsertAnnotated,
   onClose,
+  initialAsset,
 }: {
   onInsert: (asset: AssetInsertPayload) => void;
   onInsertAnnotated?: (r: DrawResult) => void;
   onClose: () => void;
+  /** spec 044 §7 — 상담보드 '최근 자료' 썸네일에서 열면 바로 그 자료를 크게 연다 */
+  initialAsset?: RecentAsset | null;
 }) {
   const [data, setData] = useState<PickerData | null>(null);
   // view: "recent" · 카테고리 id · "library"
   const [view, setView] = useState<string>("library");
-  const [recentIds, setRecentIds] = useState<string[]>([]);
+  const [recent, setRecent] = useState<RecentAsset[]>([]);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [libTab, setLibTab] = useState<"mine" | "global">("mine");
   const [libFilter, setLibFilter] = useState("all");
   const [query, setQuery] = useState("");
-  const [preview, setPreview] = useState<ConsultAsset | null>(null);
+  const [preview, setPreview] = useState<RecentAsset | null>(null);
   const [withCaption, setWithCaption] = useState(true);
   const [uploadTitle, setUploadTitle] = useState("");
   // 스테이지 — 자료 이미지(원본 = 자료 URL, 다시 올리지 않음) 또는 빈 종이
-  const [stage, setStage] = useState<{ image: Blob | null; ref?: string; paper?: DrawPaper } | null>(null);
+  //   key = 그림별 기억 키(자료 주소 또는 blank:종이). 그림을 바꿨다 돌아와도 그린 것이 남는다.
+  const [stage, setStage] = useState<{ key: string; image: Blob | null; ref?: string; paper?: DrawPaper; assetId?: string } | null>(null);
+  const drawn = useRef(new Map<string, DrawDoc>());
+  const [inked, setInked] = useState<Set<string>>(new Set());
+  const [saved, setSaved] = useState<Set<string>>(new Set());
+  const [toast, setToast] = useState("");
   const [stageBusy, setStageBusy] = useState(false);
   const [error, setError] = useState("");
   const [isPending, startTransition] = useTransition();
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const recent = readRecent();
-    setRecentIds(recent);
+    const sync = () => setRecent(readRecentAssets());
+    sync();
+    window.addEventListener(RECENT_EVENT, sync);
+    if (initialAsset) pickRef.current(initialAsset);
     getPickerData()
       .then((d) => {
         setData(d);
         const known = new Set([...d.mine, ...d.global, ...d.categories.flatMap((c) => c.items.map((i) => i.asset))].map((a) => a.id));
-        if (recent.some((id) => known.has(id))) setView("recent");
+        pruneRecentAssets(known, d.mine[0]?.institution_id ?? null);
+        if (readRecentAssets().some((a) => known.has(a.id))) setView("recent");
         else if (d.categories.length > 0) setView(d.categories[0].id);
       })
       .catch(() => setData({ categories: [], mine: [], global: [] }));
+    return () => window.removeEventListener(RECENT_EVENT, sync);
+    // 열 때 한 번만
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const hasCategories = (data?.categories.length ?? 0) > 0;
 
   // 최근 사용 — id → 자료(지금 볼 수 있는 것만, 다른 기관·삭제된 자료는 자연히 빠짐)
-  const recentAssets: ConsultAsset[] = useMemo(() => {
-    if (!data) return [];
+  const recentAssets: RecentAsset[] = useMemo(() => {
+    if (!data) return recent;
     const byId = new Map<string, ConsultAsset>();
     for (const a of [...data.mine, ...data.global, ...data.categories.flatMap((c) => c.items.map((i) => i.asset))]) byId.set(a.id, a);
-    return recentIds.map((id) => byId.get(id)).filter((a): a is ConsultAsset => !!a);
-  }, [data, recentIds]);
+    return recent.map((r) => byId.get(r.id)).filter((a): a is ConsultAsset => !!a);
+  }, [data, recent]);
 
-  const visibleAssets: ConsultAsset[] = useMemo(() => {
-    if (!data) return [];
+  const visibleAssets: RecentAsset[] = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const match = (a: ConsultAsset) => !q || a.title.toLowerCase().includes(q) || (a.caption ?? "").toLowerCase().includes(q);
+    const match = (a: RecentAsset) => !q || a.title.toLowerCase().includes(q) || (a.caption ?? "").toLowerCase().includes(q);
     if (view === "recent") return recentAssets.filter(match);
+    if (!data) return [];
+    const matchC = (a: ConsultAsset) => !q || a.title.toLowerCase().includes(q) || (a.caption ?? "").toLowerCase().includes(q);
     if (view !== "library") {
       const cat = data.categories.find((c) => c.id === view);
-      return (cat?.items ?? []).map((i) => i.asset).filter(match);
+      return (cat?.items ?? []).map((i) => i.asset).filter(matchC);
     }
     const src = libTab === "mine" ? data.mine : data.global;
-    return src.filter((a) => (libFilter === "all" || a.category === libFilter) && match(a));
+    return src.filter((a) => (libFilter === "all" || a.category === libFilter) && matchC(a));
   }, [data, view, libTab, libFilter, query, recentAssets]);
 
-  const insert = (a: ConsultAsset) => {
-    pushRecent(a.id);
+  const insert = (a: RecentAsset) => {
+    pushRecentAsset(a);
     onInsert({
       kind: (a.kind ?? "image") as "image" | "video_link",
       image_url: a.image_url,
@@ -114,16 +110,17 @@ export function AssetPicker({
   };
 
   // spec 026 — 스테이지로 크게 열기(그리며 설명 → 기록에 담기)
-  const openStage = async (a: ConsultAsset) => {
+  const openStage = async (a: RecentAsset) => {
     if (!a.image_url || stageBusy) return;
+    if (stage?.key === a.image_url) return; // 이미 보고 있는 그림
     setStageBusy(true);
     setOpeningId(a.id);
     setError("");
     try {
       const res = await fetch(a.image_url);
-      setStage({ image: await res.blob(), ref: a.image_url });
-      pushRecent(a.id);
-      setRecentIds(readRecent());
+      if (!res.ok) throw new Error(String(res.status));
+      setStage({ key: a.image_url, image: await res.blob(), ref: a.image_url, assetId: a.id });
+      pushRecentAsset(a);
     } catch {
       setError("이미지를 열지 못했습니다.");
     } finally {
@@ -133,14 +130,17 @@ export function AssetPicker({
   };
 
   // spec 044 — 자료를 누르면 바로 크게 열고 그리기(중간 미리보기 없음). 영상·그리기 미지원 화면은 미리보기.
-  const pick = (a: ConsultAsset) => {
+  const pick = (a: RecentAsset) => {
     if (a.kind !== "video_link" && a.image_url && onInsertAnnotated) void openStage(a);
     else setPreview(a);
   };
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
 
   // spec 028 확장 — 빈 캔버스(백지·모눈·줄노트) → 바로 스테이지
   const openBlankCanvas = (tpl: "blank" | "grid" | "lined") => {
-    setStage({ image: null, paper: tpl === "blank" ? "plain" : tpl });
+    const paper: DrawPaper = tpl === "blank" ? "plain" : tpl;
+    setStage({ key: `blank:${paper}`, image: null, paper });
   };
 
   // 즉석 업로드 → 기관 Library 등록 + 바로 삽입 (기능 권한 없으면 서버가 거절 메시지)
@@ -165,6 +165,48 @@ export function AssetPicker({
       }
     });
   };
+
+  // 스테이지 옆 썸네일 목록 — 지금 보던 목록(카테고리·최근) 그대로, 사진만
+  const railAssets = visibleAssets.filter((a) => a.kind !== "video_link" && a.image_url);
+  const stageRail = (
+    <>
+      <select value={view} onChange={(e) => setView(e.target.value)} aria-label="자료 목록"
+        className="m-1.5 mb-0 shrink-0 rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[11px] font-semibold text-slate-700">
+        {recentAssets.length > 0 && <option value="recent">🕘 최근</option>}
+        {(data?.categories ?? []).map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}
+        <option value="library">{hasCategories ? "전체 Library" : "전체"}</option>
+      </select>
+      {toast && <p className="pointer-events-none absolute inset-x-1.5 top-1.5 z-10 rounded bg-emerald-600 py-1 text-center text-[10px] font-semibold text-white shadow ">✓ {toast}</p>}
+      <ul className="flex min-h-0 flex-1 gap-1.5 overflow-x-auto p-1.5 sm:flex-col sm:overflow-y-auto sm:overflow-x-hidden">
+        {data === null && railAssets.length === 0 ? (
+          <li className="p-2 text-[11px] text-slate-400">불러오는 중…</li>
+        ) : railAssets.length === 0 ? (
+          <li className="p-2 text-[11px] text-slate-400">사진이 없습니다</li>
+        ) : (
+          railAssets.map((a) => {
+            const k = a.image_url!;
+            const active = stage?.key === k;
+            return (
+              <li key={`rail-${view}-${a.id}`} className="shrink-0">
+                <button type="button" onClick={() => void openStage(a)} disabled={stageBusy} title={a.title}
+                  className={`relative block w-16 overflow-hidden rounded-lg border bg-white text-left transition sm:w-full ${active ? "border-sky-500 ring-2 ring-sky-400" : "border-slate-200 hover:border-sky-300"}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={a.image_url!} alt={a.title} loading="lazy" className="h-11 w-full object-cover sm:h-16" />
+                  <p className="hidden truncate px-1 py-0.5 text-[10px] text-slate-600 sm:block">{a.title}</p>
+                  {openingId === a.id && <span className="absolute inset-0 flex items-center justify-center bg-white/70 text-[10px] font-semibold text-teal-700">여는 중…</span>}
+                  {(inked.has(k) || saved.has(k)) && (
+                    <span className={`absolute right-0.5 top-0.5 rounded px-1 text-[9px] font-bold text-white ${saved.has(k) ? "bg-emerald-500" : "bg-rose-500"}`}>
+                      {saved.has(k) ? "✓" : "✏"}
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })
+        )}
+      </ul>
+    </>
+  );
 
   return (
     <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-900/50 p-4" onClick={onClose} role="dialog" aria-label="상담 자료 선택">
@@ -344,18 +386,37 @@ export function AssetPicker({
           </div>
         )}
 
-        {/* spec 026 스테이지 — 그리며 설명 → 기록에 담기 */}
+        {/* spec 026 스테이지 — 그리며 설명 → 기록에 담기. spec 044: 옆 썸네일로 그림을 바꿔 가며 보여 주기 */}
         {stage && (
           <DrawEditor
+            key={stage.key}
             image={stage.image}
+            doc={drawn.current.get(stage.key) ?? null}
             base={{ ref: stage.ref, paper: stage.paper }}
             title={stage.image ? "크게 보며 그리기" : "빈 캔버스"}
-            saveLabel="기록에 담기"
-            onClose={() => setStage(null)}
-            onSave={(r) => {
+            saveLabel={saved.has(stage.key) ? "✓ 담음 · 다시 담기" : "기록에 담기"}
+            closeLabel="닫기"
+            rail={stageRail}
+            onDocChange={(d) => {
+              drawn.current.set(stage.key, d);
+              const has = d.items.length > 0;
+              setInked((prev) => {
+                if (prev.has(stage.key) === has) return prev;
+                const next = new Set(prev);
+                if (has) next.add(stage.key);
+                else next.delete(stage.key);
+                return next;
+              });
+            }}
+            onClose={() => {
               setStage(null);
-              onInsertAnnotated?.(r);
               onClose();
+            }}
+            onSave={(r) => {
+              onInsertAnnotated?.(r);
+              setSaved((prev) => new Set(prev).add(stage.key));
+              setToast("기록에 담았습니다");
+              window.setTimeout(() => setToast(""), 1800);
             }}
           />
         )}

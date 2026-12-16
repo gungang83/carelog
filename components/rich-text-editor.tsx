@@ -16,6 +16,7 @@ import { PerioEditor } from "@/components/oral/perio-editor";
 import { loadPerioSnapshot, savePerioSnapshot, type PerioSnapshot } from "@/lib/oral/perio-store";
 import { summaryText } from "@/lib/oral/perio";
 import { AssetPicker } from "@/components/consult-assets/asset-picker";
+import type { RecentAsset } from "@/lib/consult-assets-recent";
 import { EstimateBuilder } from "@/components/estimate/estimate-builder";
 import { loadConsultDrawing, saveConsultDrawing, uploadConsultImage as uploadImage } from "@/lib/draw/consult-store";
 import type { DrawDoc } from "@/lib/draw/doc";
@@ -406,7 +407,8 @@ export type RichTextEditorHandle = {
   getHTML: () => string;
   /** 바깥 도구 줄(상담보드)에서 여는 삽입 도구 — 이미지 파일 선택 · 상담 자료 · 치료비 견적 */
   openImage: () => void;
-  openAssets: () => void;
+  /** asset을 주면(상담보드 '최근 자료') 픽커를 열면서 그 자료를 바로 크게 연다 */
+  openAssets: (asset?: RecentAsset) => void;
   openEstimate: () => void;
 };
 
@@ -425,6 +427,7 @@ function RichTextEditor({ value, onChange, placeholder, hideInsertTools, fill },
   const [annotateFile, setAnnotateFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [showPicker, setShowPicker] = useState(false); // spec 025 자료 픽커
+  const [pickerAsset, setPickerAsset] = useState<RecentAsset | null>(null); // spec 044 §7
   const [showEstimate, setShowEstimate] = useState(false); // spec 028 견적 빌더
   const [fullscreen, setFullscreen] = useState(false); // spec 025 상담 캔버스(전체화면)
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -483,7 +486,8 @@ function RichTextEditor({ value, onChange, placeholder, hideInsertTools, fill },
     openImage() {
       fileInputRef.current?.click();
     },
-    openAssets() {
+    openAssets(asset?: RecentAsset) {
+      setPickerAsset(asset ?? null);
       setShowPicker(true);
     },
     openEstimate() {
@@ -803,6 +807,7 @@ function RichTextEditor({ value, onChange, placeholder, hideInsertTools, fill },
           onInsert={insertAsset}
           onInsertAnnotated={(r) => void handleAnnotateSave(r)}
           onClose={() => setShowPicker(false)}
+          initialAsset={pickerAsset}
         />
       )}
 
