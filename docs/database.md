@@ -626,3 +626,23 @@ Supabase auth.users와 patient_accounts를 연결. Google OAuth 가입 시 생�
 | `value` | jsonb | 값 |
 | `updated_by` | text | 바꾼 사람 이메일 |
 | `updated_at` | timestamptz | |
+
+
+## 케어 보내기 (2026-12-20, spec 045) — 마이그레이션 `20261220000001_care_send.sql`
+
+| 테이블/칼럼 | 내용 | RLS |
+|---|---|---|
+| `consult_presets` 신규 | 상담 세트: group_name · title · body(빈칸 `{치아}` `{선택: a\|b}`) · asset_ids uuid[] · video_links jsonb · caution · display_order · active · use_count | 멤버 읽기 / 쓰기 서버(service_role) |
+| `consultation.care_skipped_at` | [안 보내도 돼요] | — |
+| `consultation.care_nudged_at` | 안 보낸 케어 알림을 보낸 시각(한 번만) | — |
+| `patient.phone_last4` | 생성 칼럼(숫자만 뽑은 번호 뒤 4자리) + `(institution_id, phone_last4)` 색인 — 숫자패드 찾기 | — |
+| `institution_sms_senders` 신규 | 보내는 번호 여러 개: phone · label · status(ready/pending) · verified_at · is_default(기관당 하나, 부분 unique) | 정책 0(서버 전용) |
+| `patient_shares` 칼럼 | `kind`(note/care) · `care` jsonb(CareDoc) · `share_token`(부분 unique) · `link_expires_at` · `sender_phone` | 기존 |
+| `patient_share_views` 신규 | (share_id, day, device 해시) PK — 기기·하루 1회 열람 | 정책 0 |
+| `patient_invitations.consent_method` | staff / self_kiosk | 기존 |
+| `messenger_connections` 신규 | 기관당 provider 하나: team · channel · token_ref/webhook_ref(Vault id) · status(ok/broken) · last_error · connected_by/name/at | 정책 0 |
+| `messenger_user_links` 신규 | 직원 ↔ 슬랙 사용자 | 정책 0 |
+| 함수 | `carelog_secret_put/get/delete` — security definer, service_role만 실행 | — |
+| `institutions.consult_settings` | `care_name` · `care_reminder{enabled, after_minutes, start, end, days, digest, push, slack_channel, slack_dm}` (jsonb, SQL 불필요) | — |
+
+- 기존 `institutions.sms_sender_phone`(확인된 것)은 마이그레이션이 `institution_sms_senders` 기본 번호로 옮김. 표가 없으면 코드가 옛 칼럼을 계속 읽음.

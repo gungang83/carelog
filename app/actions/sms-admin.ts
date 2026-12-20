@@ -3,6 +3,7 @@
 // 슈퍼어드민 — 케어로그 기본 발신번호(병원 번호를 고르지 않은 워크스페이스가 쓰는 번호) 바꾸기.
 //   솔라피에 등록(활성)된 번호 중에서 고르고, 테스트 문자가 나가면 저장(platform_settings 'sms_default_sender').
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 import { isSuperAdmin } from "@/lib/admin";
 import { platformSettingsReady, getPlatformSetting, setPlatformSetting } from "@/lib/platform-settings";
 import { activeSenderNumbers, envSenderPhone, sendSms } from "@/lib/sms/solapi";
@@ -84,4 +85,29 @@ export async function resetDefaultSender(): Promise<{ ok: true } | Fail> {
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "실패" };
   }
+}
+
+/** spec 045 §7 — 병원들이 넣었지만 솔라피에 아직 등록되지 않은 번호(운영팀이 보고 솔라피 콘솔에서 등록) */
+export async function listPendingSenders(): Promise<{ institution: string; phone: string; label: string; createdAt: string; registered: boolean | null }[]> {
+  const g = await requireSuper();
+  if (!g.ok) return [];
+  const admin = createAdminSupabaseClient();
+  const { data, error } = await admin
+    .from("institution_sms_senders")
+    .select("phone, label, created_at, institutions(name)")
+    .eq("status", "pending")
+    .order("created_at", { ascending: false })
+    .limit(100);
+  if (error || !data) return [];
+  const active = await activeSenderNumbers();
+  return data.map((r) => {
+    const inst = (Array.isArray(r.institutions) ? r.institutions[0] : r.institutions) as { name?: string } | null;
+    return {
+      institution: inst?.name ?? "",
+      phone: String(r.phone),
+      label: String(r.label ?? ""),
+      createdAt: String(r.created_at),
+      registered: active === null ? null : active.includes(String(r.phone)),
+    };
+  });
 }

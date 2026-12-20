@@ -44,6 +44,7 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith("/api/cron/") || // Vercel Cron(예: sync-master) — 라우트에서 CRON_SECRET 자체 검증
     pathname.startsWith("/present/") || // 체어 모니터 환자 안내 화면 — 로그인 불요(표시 전용)
     pathname.startsWith("/p/") ||
+    pathname.startsWith("/c/") || // spec 045 케어 링크 — 링크를 가진 사람은 로그인 없이(EO 굿샷 패턴)
     pathname.startsWith("/portal/"); // 환자 포털 전체 — 각 페이지가 자체 세션 검증
 
   // spec 043 §7 — EO로 들어온 '개인' 로그인은 EO에서 로그아웃하면 함께 끝낸다(같이 쓰는 PC 보호).

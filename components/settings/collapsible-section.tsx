@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 // 설정 접이식 섹션 (세션 66 — EO spec-054 설정 IA 벤치마킹).
 // 제목+부제만 보이는 한 줄로 접혀 있어 설정이 많아져도 목록을 한눈에 스캔할 수 있다.
@@ -9,8 +9,11 @@ export function CollapsibleSection({
   subtitle,
   emoji,
   defaultOpen = false,
+  id,
   children,
 }: {
+  /** 앵커(#id) — 주소의 해시가 같으면 열린 채로 시작 */
+  id?: string;
   title: string;
   subtitle?: string;
   emoji?: string;
@@ -18,8 +21,11 @@ export function CollapsibleSection({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  useEffect(() => {
+    if (id && typeof window !== "undefined" && window.location.hash === `#${id}`) setOpen(true);
+  }, [id]);
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <section id={id} className="scroll-mt-20 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

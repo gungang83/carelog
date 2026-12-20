@@ -1,6 +1,6 @@
 # spec 045 — "예미안의 케어" 보내기: 환자 앞 모니터에서 클릭만으로 상담하고 그 자리에서 문자로
 
-- 상태: ✅ 기획 확정 v2 (2026-12-20) — **한 번에 전부 구현** (대표 결정 ⓓ)
+- 상태: ✅ **구현 v1 (2026-12-20)** — 기획 v2 + v3 보강(마감 알림 = 만든 뒤 N분 · 케어 링크 = EO 굿샷 패턴). SQL `20261220000001_care_send.sql` 실행 필요
 - 시안: 디자인 캔버스 "예미안의 케어 시안" (화면 7장, §10 표)
 - 요청(대표, 2026-12-20): "진료실에서 환자 앞 모니터에 상담자료 넣어 가며 상담하고, 그 내용을 바로 문자로 보내 드릴까 해. 꼭 녹음 기능 쓰지 않더라도.
   키보드를 쓰지 않고 마우스로만 클릭클릭 해서 내용을 채울 수 있어야. 환자 연결도 화면 가상 키보드로 전화번호를 숫자로 입력해서 그 자리에서 문자.
@@ -198,14 +198,16 @@
 - 보내기 전 금지어 검사(EO 패턴): 메시지에 환자 이름·전화번호 모양(010-…)·`주민|병명|진단|계좌|금액` 이 들어가면 보내지 않고 기록만 남김.
 - 메시지는 한 줄짜리 평문(mrkdwn) + 끝에 링크. 꾸밈 블록·이모지 없이.
 
-### 8-3. 마감 알림
-- 설정 → 환자에게 보내기 → **안 보낸 케어 마감 알림**
-  - 시각: 오후 6시(30분 단위 고르기)
-  - 요일: 월~토 켬, 일 끔(누르면 토글)
-  - 받는 곳(여러 개): ☑ 상담한 선생님 휴대폰(케어로그 푸시, spec 012) · ☑ 슬랙 채널 · ☐ 슬랙 개인 메시지
-- **남은 게 있을 때만** 보냄. 다 보냈으면 조용함.
-- 푸시 문구: `안 보낸 케어 2건이 있어요` → 누르면 안 보낸 케어 목록(이름은 앱 안에서만).
-- 실행: Vercel cron `/api/cron/care-reminders` **매시 정각**(`0 * * * *`) → 그 시각(KST)·요일이 맞는 병원만 처리. 같은 날 두 번 안 보내게 `last_sent_on` 기록.
+### 8-3. 안 보낸 케어 알림 (v3 — 대표 2026-12-20 "시간은 설정 가능, 만든 뒤 일정 시간 지나도 안 보냈으면 슬랙으로")
+- **기본 = 만든 뒤 N분**: 사진·세트·영상·주의사항이 담긴 기록이 만들어진 뒤 **60분**(15분·30분·1시간·2시간·4시간 중 고르기)이 지나도
+  안 보냈고 [안 보내도 돼요]도 아니면 알림. **한 기록에 한 번만**(`consultation.care_nudged_at`), 같은 때 여러 건이면 **한 줄로 묶어서**.
+- **알림 받는 시간**: 시작~끝(기본 09:00~18:00, KST) · 요일(기본 월~토). 시작 전에 만든 건은 시작 시각에 모아서.
+- **마감 요약(선택, 기본 켬)**: 끝 시각에 "오늘 안 보낸 케어 N건이 남아 있어요" 한 번 더. 남은 게 없으면 조용함.
+- 받는 곳: ☑ 상담한 직원 휴대폰(케어로그 푸시 — `chair_audit_logs.record_created`의 작성자) · ☑ 슬랙 채널 · ☐ 슬랙 개인 메시지(메일이 같은 직원).
+- 문구: `만든 지 1시간이 지난 안 보낸 케어 2건이 있어요` → `/care/unsent` (이름은 앱 안에서만).
+- 실행: Vercel cron `/api/cron/care-reminders` **10분마다**(`*/10 * * * *`). 설정은 `consult_settings.care_reminder`
+  `{enabled, after_minutes, start, end, days, digest, push, slack_channel, slack_dm}`.
+- 왜 "정해진 시각 한 번"보다 나은가: 기억이 생생할 때(상담 직후) 상담한 사람에게 먼저 → 하루 끝에 몰아서 보내지 않음. 업무 시간 밖엔 조용.
 
 ### 8-4. EO에서 보고 피하는 것
 - EO 예약 슬랙 발송은 볼트 웹훅을 못 읽어 **조용히 실패**함(`slack-scheduled.ts`) → 케어로그는 cron이 서버 키로 토큰을 직접 읽고, 실패하면 `last_error`를 남김.
@@ -272,14 +274,14 @@
 | 변경 | 내용 | SQL |
 |---|---|---|
 | `consult_presets` 신규 | id · institution_id · group_name · title · body(빈칸 표시 포함) · asset_ids uuid[] · video_links jsonb · caution_asset_id · estimate_items jsonb · display_order · active · use_count · created_at | 필요 |
-| `consultation.care_skipped_at` | [안 보내도 돼요] 표시 | 필요 |
-| `patient.phone_digits` | `regexp_replace(phone,'\D','','g')` 생성 칼럼 + `(institution_id, right(phone_digits,4))` 색인 | 필요 |
+| `consultation.care_skipped_at` · `care_nudged_at` | [안 보내도 돼요] 표시 · 알림 한 번만 | 필요 |
+| `patient.phone_last4` | 숫자만 뽑은 번호 뒤 4자리 생성 칼럼 + `(institution_id, phone_last4)` 색인 (v1 구현) | 필요 |
 | `institution_sms_senders` 신규 | id · institution_id · phone · label · status(`ready`/`pending`) · verified_at · is_default · created_by · created_at. 기존 `institutions.sms_sender_phone`·`sms_sender_verified_at`는 이리로 옮기고 한동안 같이 읽음 | 필요 |
-| `patient_shares.sender_phone` | 보낸 번호 기록 | 필요 |
+| `patient_shares` kind·care·share_token·link_expires_at·sender_phone + `patient_share_views` | 케어 구조·링크(§14)·보낸 번호·열람 | 필요 |
 | `patient_invitations.consent_method` | `staff`/`self_kiosk` (환자 직접 동의 표시) — 동의는 지금도 `patient_invitations.consent_given`에 남음, 방식만 추가 | 필요 |
 | `messenger_connections` 신규 | id · institution_id · provider(`slack`) · team_id · team_name · channel_id · channel_name · token_ref(Supabase Vault id) · webhook_ref · status(`ok`/`broken`) · last_error · connected_by · connected_at | 필요 |
 | `messenger_user_links` 신규 | connection_id · user_id · external_user_id(슬랙 U…) · linked_by(`email`/`manual`) | 필요 |
-| 케어 설정 | `institutions.consult_settings`: `care_name` · `care_reminder: {time:"18:00", days:[1..6], push:true, slack_channel:true, slack_dm:false, last_sent_on}` | 불필요(jsonb) |
+| 케어 설정 | `institutions.consult_settings`: `care_name` · `care_reminder: {enabled, after_minutes:60, start:"09:00", end:"18:00", days:[1..6], digest, push, slack_channel, slack_dm}` (v3 — §8-3) | 불필요(jsonb) |
 | 안 보낸 판단 | 본문의 케어 블록 표시(`data-care`)·자료 이미지 여부 + 그 기록의 `patient_shares`가 없는지 | — |
 
 - 토큰은 Supabase Vault에 넣고 표에는 참조만. 서버 키(service role)로만 읽음 — 브라우저로 나가지 않음.
@@ -307,3 +309,37 @@
 8. 시안대로 화면 다듬기 → 빌드·로컬 화면 확인 → 배포
 
 대표 준비물: ① 슬랙 앱 만들기(다온이 매니페스트 준비) + 환경 변수 3개 Vercel에 ② SQL 실행 ③ 세트 초안 검토.
+
+
+---
+
+## 14. 케어 링크 — EO 굿샷 패턴 (v3 — 대표 2026-12-20)
+
+> "예미안의 케어 카드는 EO버디의 '굿샷'처럼 링크를 만들어서 보낼 수 있는 형태면 되겠지? 엔진도 공유할 부분 있으려나?
+> 링크는 케어로그 안에 계속 있으니 환자가 필요하면 로그인해서 언제든 보고, 링크 권한 있으면 서로 공유도."
+
+- **링크 = 열쇠**: 보낼 때 `patient_shares.share_token`(24바이트 무작위 base64url, 32자) 생성 → 문자에 `https://carelog.eo.ai.kr/c/<token>`.
+  링크를 가진 사람은 **로그인 없이** 본다(가족에게 보내기 가능 — 화면의 [가족에게 링크 보내기] = 휴대폰 공유창, 안 되면 복사).
+- **기한 90일**(`link_expires_at`). 지나면 "환자 계정으로 로그인하면 계속 볼 수 있어요" → `/portal/login`. 로그인한 본인은 기한 없이 `/portal/s/[id]`.
+- **끄기 · 새로 만들기**: 본인(로그인) 또는 병원 직원이. 끄면 `share_token = null` → 옛 링크 즉시 막힘. 새로 만들면 옛 링크 무효 + 새 90일.
+- **공개 화면은 이름 가림**(`송*현님을 위한`), 로그인한 본인에게만 전체 이름.
+- 열람 기록: 기기·하루 1회(`patient_share_views`, 일별 salt 해시 — IP·기기 원문 저장 안 함), 봇(미리보기 크롤러) 제외 → `view_count`·`first_viewed_at`.
+- 검색 노출 막기(noindex) · 미리보기 카드에는 병원 이름·케어 이름만.
+- 보내기 전 검사: 담을 내용에 주민번호·다른 전화번호 모양이 있으면 막음(`hasCareLeak`).
+- **엔진 공유**: EO 굿샷에는 따로 떼어 쓸 공용 모듈이 없음(라우트 안에 섞여 있음) → 런타임 공유 대신 **패턴만 옮김**:
+  토큰 발급 `randomBytes(24).toString("base64url")` · 토큰 모양 검사 · 봇 UA 제외 · 하루 한 번 열람 기록 · 끄기/새로 만들기.
+  EO와 달리 케어로그는 **기한 + 로그인으로 이어 보기**를 더함(의료 정보라 영구 공개 링크는 피함).
+
+## 15. 구현 파일 (v1)
+
+| 영역 | 파일 |
+|---|---|
+| SQL | `supabase/migrations/20261220000001_care_send.sql` |
+| 본문 → 케어 | `lib/care/doc.ts`(파싱·담을 것·리포트 구조) · `lib/care/link.ts`(토큰·열람) · `lib/care/mask.ts` · `lib/care/preset.ts` |
+| 서버 | `app/actions/care.ts` · `app/actions/consult-presets.ts` · `app/actions/messenger.ts` · `app/actions/sms-sender.ts` · `lib/sms/senders.ts` · `lib/messenger/slack.ts` |
+| 슬랙 | `app/api/slack/install` · `app/api/slack/callback` · cron `app/api/cron/care-reminders` |
+| 화면 | 보드(`consultation-board.tsx`: 번호로 찾기 칩·상담 세트 타일·자주 쓰는 세트·[○○의 케어 보내기]/[저장만]/[안 보낸 케어 n]) ·
+  `components/care/*`(숫자패드·환자 직접·세트 고르기·미리보기·케어 카드·공유 바·안 보낸 케어) · `/c/[token]` · `/portal/s/[id]` · `/care/unsent` · 홈 한 줄 ·
+  설정 "환자에게 보내기"(케어 이름·알림·보내는 번호·슬랙) · 설정 "상담 세트" · `/admin/messaging` 등록 기다리는 번호 |
+| 한글 자판 | `lib/hangul-compose.ts`(두벌식 조합, 쌍자음 = 한 번 더) |
+| 세트 초안 | `specs/045-care-send/presets-draft.md`(대표 검토 → SQL) |

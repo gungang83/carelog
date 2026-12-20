@@ -4,6 +4,10 @@ import { openPatientShare } from "@/app/actions/patient-shares";
 import { getPatientAuthStatus } from "@/app/actions/patient-portal";
 import { PortalNudge } from "@/components/patient/portal-nudge";
 import { renderContentHtml } from "@/lib/content-html";
+import { openMyCare } from "@/app/actions/care";
+import { CareCard } from "@/components/care/care-card";
+import { ShareBar } from "@/components/care/share-bar";
+import { careLinkUrl } from "@/lib/care/link";
 
 type PageProps = { params: Promise<{ id: string }> };
 
@@ -24,6 +28,24 @@ export default async function PatientSharePage({ params }: PageProps) {
   }
   const { share } = r;
   const auth = await getPatientAuthStatus();
+  // spec 045 — "○○의 케어"로 보낸 건 새 화면으로
+  const care = await openMyCare(id);
+  if (care.ok && care.care.isCare) {
+    const c = care.care;
+    return (
+      <div className="mx-auto w-full max-w-[520px] py-4 sm:py-8">
+        <div className="overflow-hidden border-y border-[#E4E2DC] sm:rounded-3xl sm:border">
+          <CareCard
+            doc={c.doc}
+            patientName={c.patientName}
+            sentAt={c.sentAt}
+            footer={<ShareBar shareId={c.id} title={c.doc.careName} owner linkOn={c.linkOn} link={c.token ? careLinkUrl(c.token) : null} />}
+          />
+        </div>
+        <PortalNudge isGoogleLinked={auth.ok ? auth.isGoogleLinked : false} />
+      </div>
+    );
+  }
   const date = new Date(share.sentAt).toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric" });
 
   return (

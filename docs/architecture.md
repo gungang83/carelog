@@ -846,8 +846,9 @@ lib/svg-to-png.ts            SVG → PNG 공용
 ```
 lib/sms/solapi.ts            sendSms/sendAlimtalk · defaultSenderPhone()(슈퍼어드민 설정 → env) · activeSenderNumbers()(솔라피 GET /senderid/v1/numbers/active)
 lib/platform-settings.ts     platform_settings 키/값(60초 캐시) — 케어로그 전체 설정
-lib/patient-invite.ts        institutionSmsSender — 병원 확인 번호(sms_sender_verified_at 있을 때만)
-app/actions/sms-sender.ts    워크스페이스 설정(owner/admin): 등록 여부 확인 · 테스트 문자 후 저장 · 기본으로
+lib/patient-invite.ts        institutionSmsSender — 기본 ready 번호(lib/sms/senders) · 표 없으면 옛 칼럼
+lib/sms/senders.ts           spec 045 — 보내는 번호 목록·고르기(senderOptions)·서버 재확인(resolveSender, 몰래 바꿔 보내기 없음)
+app/actions/sms-sender.ts    워크스페이스 설정(owner/admin): 번호 여러 개 · 테스트 문자로 추가(ready) · 미등록=pending · 기본 바꾸기
 app/actions/sms-admin.ts     슈퍼어드민 /admin/messaging: 기본 번호 바꾸기(활성 번호 중 + 테스트 문자) · env로 되돌리기
 ```
 
@@ -860,4 +861,22 @@ lib/oral/perio-voice.ts                 parsePerioUtterance(규칙) · sanitizeA
 app/actions/perio-voice.ts              interpretPerioUtterance(askAI chart_parse) · recordPerioVoiceUsage(ai_usage perio_voice)
 lib/oral/perio-voice-config.ts          말로 기록 보정 설정(platform_settings 'perio_voice': 모델·힌트·보정 낱말) — 슈퍼어드민 /admin/voice(app/actions/voice-admin.ts)
 components/oral/perio-editor.tsx        applyVoice — 문장 단위 일괄 기록(review·utt) · 검토 끝 · 문장별 되돌리기 · 3D focusRequest
+```
+
+
+## 케어 보내기 (2026-12-20, spec 045)
+```
+상담보드 ─ [환자 연결 · 번호로 찾기] → components/care/patient-connect (숫자패드 / 환자분이 직접: 번호→한글 자판 이름→동의)
+        ─ [상담 세트] → components/care/preset-picker → editor.insertBlocks([케어 · 제목] / 사진 / ▶ 영상 / [주의사항 · 제목])
+        ─ [○○의 케어 보내기] = 저장 → components/care/care-composer(담을 것·보내는 번호·동의·미리보기) → sendCare
+본문(HTML) → lib/care/doc.parseCareParts → buildCareDoc(CareDoc jsonb) → patient_shares(kind=care, care, share_token, link_expires_at, sender_phone)
+문자: [병원] 이름님 … {careLinkUrl}  (/c/[token] = 로그인 없이 · 90일 · noindex · 이름 가림)
+열람: /c/[token] → openCareByToken (봇 제외 · 기기·하루 1회 해시 → patient_share_views) · 본인 로그인 /portal/s/[id] → openMyCare
+링크 관리: components/care/share-bar → setCareLink(on/off/regen) — 본인 또는 그 병원 직원
+안 보낸 케어: consultation(sms_sent_at null · care_skipped_at null · 케어 표시) → /care/unsent · 홈 한 줄 · 보드 [안 보낸 케어 n]
+알림 cron(10분): /api/cron/care-reminders → consult_settings.care_reminder(만든 뒤 N분 · 시간대 · 요일 · 마감 요약)
+                → 상담한 직원 푸시(chair_audit_logs) · 슬랙 채널(웹훅) · 슬랙 DM(봇, 메일로 찾기) · care_nudged_at 한 번만
+슬랙: /api/slack/install → 슬랙 OAuth → /api/slack/callback → Vault(carelog_secret_put) + messenger_connections
+      lib/messenger/slack — 금지어·전화번호 모양 검사 후 발송, invalid_auth 등 → status=broken
+글꼴: app/c/layout.tsx 에서만 IBM Plex Sans KR + Gowun Batang(preload false — 직원 화면 로딩 영향 없음)
 ```

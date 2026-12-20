@@ -401,6 +401,8 @@ export type RichTextEditorHandle = {
   insertDrawing: (r: DrawResult) => Promise<void>;
   /** 잇몸 기록(spec 040) — 차트 그림 + 요약 글. 그림을 누르면 [✏️ 고치기]로 다시 열 수 있다 */
   insertPerio: (image: File, text: string, snap: PerioSnapshot) => Promise<void>;
+  /** spec 045 상담 세트 — 글 줄(케어 블록·영상·주의사항)과 이미 올라가 있는 그림 주소를 순서대로 넣는다(글은 문서 노드라 HTML로 해석되지 않음) */
+  insertBlocks: (blocks: ({ text: string } | { image: string })[]) => void;
   clear: () => void;
   setHTML: (html: string) => void;
   /** 현재 에디터 내용을 HTML로 즉시 읽는다(자동저장 — React 상태 갱신 대기 없이 동기 캡처). */
@@ -454,6 +456,18 @@ function RichTextEditor({ value, onChange, placeholder, hideInsertTools, fill },
         .focus()
         .insertContent([{ type: "image", attrs: { src: url } }, { type: "paragraph" }])
         .run();
+    },
+    insertBlocks(blocks: ({ text: string } | { image: string })[]) {
+      if (!editorRef.current) return;
+      const content: object[] = blocks
+        .filter((b) => ("image" in b ? /^https:\/\//.test(b.image) : true))
+        .map((b) =>
+          "image" in b
+            ? { type: "image", attrs: { src: b.image } }
+            : { type: "paragraph", content: b.text ? [{ type: "text", text: b.text }] : [] },
+        );
+      content.push({ type: "paragraph" });
+      editorRef.current.chain().focus().insertContent(content).run();
     },
     async insertDrawing(r: DrawResult) {
       if (!editorRef.current) return;

@@ -31,4 +31,4 @@ export function isCanonicalHost(host: string | null | undefined): boolean {
 }
 
 /** 옛 주소 → 새 주소 넘기기에서 빼는 경로 — 환자 화면은 로그인(인증)이 주소별이라 옛 링크는 옛 주소에서 그대로 */
-export const KEEP_ON_OLD_HOST = /^\/(api|p|portal)(\/|$)/;
+export const KEEP_ON_OLD_HOST = /^\/(api|p|c|portal)(\/|$)/;

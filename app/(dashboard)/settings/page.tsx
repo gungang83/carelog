@@ -19,8 +19,12 @@ import { TreatmentItemsManager } from "@/components/settings/treatment-items-man
 import { listTreatmentItemsForManage } from "@/app/actions/treatment-items";
 import { ConsultSafetySettings } from "@/components/settings/consult-safety-settings";
 import { PatientMessageSettings } from "@/components/settings/patient-message-settings";
-import { SmsSenderSettings } from "@/components/settings/sms-sender-settings";
-import { getSmsSender } from "@/app/actions/sms-sender";
+import { SmsSendersSettings } from "@/components/settings/sms-senders-settings";
+import { getSmsSenders } from "@/app/actions/sms-sender";
+import { MessengerSettings } from "@/components/settings/messenger-settings";
+import { getMessengerState } from "@/app/actions/messenger";
+import { CareSettings } from "@/components/settings/care-settings";
+import { ConsultPresetsManager } from "@/components/settings/consult-presets-manager";
 import { getConsultSettings } from "@/app/actions/consult-settings";
 import {
   CollapsibleSection,
@@ -32,7 +36,8 @@ import { FEATURES } from "@/lib/permissions";
 import { listMemberFeaturePermissions } from "@/app/actions/permissions";
 import { FeaturePermissionsManager } from "@/components/settings/feature-permissions-manager";
 
-export default async function SettingsPage() {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ slack?: string }> }) {
+  const { slack: slackResult } = await searchParams;
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
@@ -64,7 +69,7 @@ export default async function SettingsPage() {
     canManageItems ? listTreatmentItemsForManage() : Promise.resolve([]),
   ]);
   const permissionRows = isOwnerOrAdmin ? await listMemberFeaturePermissions() : [];
-  const smsSender = isOwnerOrAdmin ? await getSmsSender() : null;
+  const [smsSenders, messenger] = isOwnerOrAdmin ? await Promise.all([getSmsSenders(), getMessengerState()]) : [null, null];
   const members = staffResult?.ok ? staffResult.members : [];
 
   return (
@@ -124,6 +129,16 @@ export default async function SettingsPage() {
             </CollapsibleSection>
           )}
 
+          {canManageAssets && (
+            <CollapsibleSection
+              emoji="🧺"
+              title="상담 세트"
+              subtitle="이야기 · 설명 자료 · 영상 · 주의사항을 한 묶음으로 — 보드에서 한 번에 담기"
+            >
+              <ConsultPresetsManager assets={consultAssets} />
+            </CollapsibleSection>
+          )}
+
           {canManageItems && (
             <CollapsibleSection
               emoji="₩"
@@ -146,12 +161,16 @@ export default async function SettingsPage() {
 
           {isOwnerOrAdmin && (
           <CollapsibleSection
+            id="send"
             emoji="📩"
-            title="환자 문자 · 알림톡"
-            subtitle="보내는 번호 · 병원 대표번호 · 보낼 때 대표번호 넣기 기본값"
+            title="환자에게 보내기"
+            subtitle="케어 이름 · 보내는 번호 · 대표번호 · 안 보낸 케어 알림 · 슬랙"
+            defaultOpen={!!slackResult}
           >
-            {smsSender && <SmsSenderSettings initial={smsSender} />}
+            <CareSettings initial={consultSettings} institutionName={institution.name} slackConnected={!!messenger?.slack} />
+            {smsSenders && <SmsSendersSettings initial={smsSenders} />}
             <PatientMessageSettings initial={consultSettings} />
+            {messenger && <MessengerSettings initial={messenger} result={slackResult} />}
           </CollapsibleSection>
           )}
 

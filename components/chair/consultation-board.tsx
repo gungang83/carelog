@@ -39,6 +39,13 @@ import { InterdentalChart } from "@/components/care/interdental-chart";
 import { ToothViewer } from "@/components/dental/tooth-viewer";
 import { PerioEditor } from "@/components/oral/perio-editor";
 import { ParticipantPicker } from "@/components/chair/participant-picker";
+import { PatientConnect, type ConnectedPatient } from "@/components/care/patient-connect";
+import { PresetPicker } from "@/components/care/preset-picker";
+import { CareComposer } from "@/components/care/care-composer";
+import { Icon } from "@/components/care/ui";
+import { getCareBoardInfo } from "@/app/actions/care";
+import { listPresets, bumpPresetUse } from "@/app/actions/consult-presets";
+import { presetLines, type ConsultPreset } from "@/lib/care/preset";
 import { getLastChairId, setLastChairId } from "@/lib/chair/last-chair";
 import {
   saveDraft,
@@ -169,6 +176,14 @@ function BoardContent({
   const [continuationId, setContinuationId] = useState<string | null>(null);
   // 환자 페이지에서 연 새 상담 — 저장 직후 이 환자에게 연결(홈에서 만든 기록과 같은 기록·같은 카드)
   const [targetPatient, setTargetPatient] = useState<{ id: string; name: string } | null>(null);
+  // spec 045 — 번호로 찾아 연결(가린 이름) · 환자분이 화면에서 동의했으면 그 표시까지 보내기 화면으로 넘긴다
+  const [targetConsent, setTargetConsent] = useState<ConnectedPatient["consent"]>(undefined);
+  const [showConnect, setShowConnect] = useState(false);
+  const [composeFor, setComposeFor] = useState<{ id: string; connected: ConnectedPatient | null } | null>(null);
+  const [careInfo, setCareInfo] = useState<{ careName: string; unsent: number } | null>(null);
+  const [presets, setPresets] = useState<ConsultPreset[] | null>(null);
+  const [presetsMissing, setPresetsMissing] = useState(false);
+  const [showPresets, setShowPresets] = useState(false);
   /** 새 기록 저장 직후: 대상 환자가 있으면 연결. 실패하면 미연결 기록으로 남는다(홈에서 연결 가능). */
   const linkToTarget = async (consultationId: string): Promise<string | null> => {
     const t = targetPatient;
@@ -179,11 +194,49 @@ function BoardContent({
   };
   useEffect(() => {
     if (!isOpen) return;
+    let alive = true;
+    void getCareBoardInfo().then((r) => alive && setCareInfo(r)).catch(() => {});
+    if (presets === null) {
+      void listPresets()
+        .then((r) => {
+          if (!alive) return;
+          if (r.ok) setPresets(r.presets);
+          else {
+            setPresets([]);
+            setPresetsMissing(!!r.sqlMissing);
+          }
+        })
+        .catch(() => alive && setPresets([]));
+    }
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+  const insertPreset = (p: ConsultPreset, values: Record<string, string>) => {
+    const lines = presetLines(p, values);
+    const blocks: ({ text: string } | { image: string })[] = [
+      ...lines.story.map((text) => ({ text })),
+      ...p.assets.filter((a) => a.image_url).map((a) => ({ image: a.image_url as string })),
+      ...lines.videos.map((text) => ({ text })),
+      ...lines.caution.map((text) => ({ text })),
+    ];
+    editorRef.current?.insertBlocks(blocks);
+    setShowPresets(false);
+    void bumpPresetUse(p.id);
+    setPresets((v) => (v ?? []).map((x) => (x.id === p.id ? { ...x, use_count: x.use_count + 1 } : x)));
+  };
+  const frequentPresets = (presets ?? []).filter((p) => p.use_count > 0).sort((a, b) => b.use_count - a.use_count).slice(0, 4);
+  useEffect(() => {
+    if (!isOpen) return;
     const p = consumeBoardPrefill();
     if (!p) return;
     // 환자 페이지에서 연 새 상담 — 내용은 그대로 두고 저장 대상 환자만 정한다
     if (!p.consultationId) {
-      if (p.patient) setTargetPatient(p.patient);
+      if (p.patient) {
+        setTargetPatient(p.patient);
+        setTargetConsent(undefined);
+      }
       return;
     }
     const d = new Date();
@@ -851,8 +904,17 @@ function BoardContent({
     void clearDraft();
   };
 
-  const handleSave = () => {
+  /** andSend: 저장한 뒤 보드를 닫지 않고 케어 보내기 화면을 연다(닫을 때 보드도 닫힘) */
+  const handleSave = (andSend = false) => {
     setSaveMsg("");
+    const connectedSnap: ConnectedPatient | null = targetPatient
+      ? { id: targetPatient.id, name: targetPatient.name, maskedName: targetPatient.name, consent: targetConsent }
+      : null;
+    const finish = (consultationId: string) => {
+      setTargetConsent(undefined);
+      if (andSend) setComposeFor({ id: consultationId, connected: continuationId ? null : connectedSnap });
+      else closeOverlay();
+    };
     if (status === "recording" || status === "paused") {
       setSaveMsg("녹음을 먼저 중지해 주세요.");
       return;
@@ -885,7 +947,7 @@ function BoardContent({
           setSaveMsg("");
           resetDefaults();
           if (selectedChair) await refreshUnlinkedCount(selectedChair.id);
-          closeOverlay();
+          finish(contId);
           router.refresh();
         } else {
           setSaveMsg(`이어서 저장 실패: ${result.message}`);
@@ -939,7 +1001,7 @@ function BoardContent({
         setEngine("basic");
         resetDefaults();
         await refreshUnlinkedCount(chair.id);
-        closeOverlay();
+        finish(result.consultationId);
         // 저장한 기기의 '미연결 기록' 목록 즉시 갱신(타 기기는 realtime이 갱신)
         router.refresh();
       } else {
@@ -1216,7 +1278,10 @@ function BoardContent({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setTargetPatient(null)}
+                  onClick={() => {
+                    setTargetPatient(null);
+                    setTargetConsent(undefined);
+                  }}
                   className="ml-auto rounded px-1.5 text-emerald-600 hover:bg-emerald-100"
                   title="환자 연결 없이 미연결 기록으로 저장"
                 >
@@ -1224,9 +1289,32 @@ function BoardContent({
                 </button>
               </p>
             )}
+            {/* spec 045 — 이름 대신 번호로 찾기(환자 앞 화면에서도 이름이 다 드러나지 않게) */}
+            {!targetPatient && !continuationId && (
+              <button
+                type="button"
+                onClick={() => setShowConnect(true)}
+                className="inline-flex h-10 shrink-0 items-center gap-1.5 self-start rounded-xl border border-[#1D5F99]/30 bg-white px-3 text-[13px] font-semibold text-[#1D5F99] transition hover:bg-[#F4F8FC]"
+              >
+                <Icon name="hash" size={16} /> 환자 연결 · 번호로 찾기
+              </button>
+            )}
 
             {/* 상담 도구 — 자료·그림·차트를 앞에 크게(누르면 기록 본문에 담긴다) */}
-            <div className="grid shrink-0 grid-cols-3 gap-2 sm:grid-cols-6">
+            <div className="grid shrink-0 grid-cols-4 gap-2 sm:grid-cols-7">
+              {/* spec 045 — 상담 세트: 이야기·자료·영상·주의사항을 한 번에 담는다 */}
+              <button
+                type="button"
+                onClick={() => setShowPresets(true)}
+                className="relative flex flex-col items-center justify-center rounded-xl border border-[#E8C9BC] bg-[#FDF7F4] px-1 py-2 text-[#8E3A25] transition hover:bg-[#FBF0EB] active:scale-95"
+              >
+                <Icon name="layers" size={22} />
+                <span className="mt-1 text-sm font-semibold">상담 세트</span>
+                <span className="text-[10px] opacity-70">한 번에 담기</span>
+                {presets !== null && presets.length === 0 && !presetsMissing && (
+                  <span className="absolute right-1 top-1 rounded bg-[#B04B32] px-1 text-[9px] font-bold leading-4 text-white">새로</span>
+                )}
+              </button>
               {(
                 [
                   { k: "image", icon: "🖼️", label: "이미지", sub: "사진·파일", tone: "border-sky-200 bg-sky-50/60 text-sky-800 hover:bg-sky-100", run: () => editorRef.current?.openImage() },
@@ -1259,6 +1347,25 @@ function BoardContent({
                 <PrescriptionPicker bare value={prescriptions} onChange={setPrescriptions} />
               </div>
               {/* spec 044 §7 — 최근 쓴 설명 자료: 누르면 바로 크게 열고 그리기 */}
+              {frequentPresets.length > 0 && (
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <span className="shrink-0 text-xs font-semibold text-slate-500">자주 쓰는 세트</span>
+                  {frequentPresets.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        if (/\{[^}]+\}/.test(p.body)) setShowPresets(true);
+                        else insertPreset(p, {});
+                      }}
+                      className="h-8 max-w-[11rem] truncate rounded-lg border border-[#E8C9BC] bg-[#FDF7F4] px-2.5 text-xs font-semibold text-[#8E3A25] hover:bg-[#FBF0EB]"
+                      title={p.title}
+                    >
+                      {p.title}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="ml-auto min-w-0">
                 <RecentAssetsStrip institutionId={institutionId} onPick={(a) => editorRef.current?.openAssets(a)} />
               </div>
@@ -1358,15 +1465,38 @@ function BoardContent({
                 {saveMsg}
               </p>
             )}
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              {/* spec 045 — 저장하고 바로 환자에게 보내기(미리보기에서 담을 것을 고른다) */}
               <button
                 type="button"
-                onClick={handleSave}
+                onClick={() => handleSave(true)}
+                disabled={isPending}
+                className="inline-flex min-w-[12rem] flex-[2] items-center justify-center gap-1.5 rounded-xl bg-[#B04B32] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#8E3A25] disabled:opacity-50"
+              >
+                <Icon name="send" size={16} />
+                {isPending ? "저장 중…" : `${careInfo?.careName ?? "케어"} 보내기`}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSave(false)}
                 disabled={isPending}
                 className="flex-1 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
               >
-                {isPending ? "저장 중…" : "저장"}
+                {isPending ? "저장 중…" : "저장만"}
               </button>
+              {!!careInfo?.unsent && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeOverlay();
+                    router.push("/care/unsent");
+                  }}
+                  className="inline-flex items-center rounded-xl border border-[#E8C9BC] px-3 py-2.5 text-sm font-semibold text-[#8E3A25] transition hover:bg-[#FDF7F4]"
+                  title="사진·세트를 담았는데 아직 안 보낸 상담 기록"
+                >
+                  안 보낸 케어 {careInfo.unsent}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={discard}
@@ -1434,6 +1564,42 @@ function BoardContent({
           onInsert={(t) => editorRef.current?.insertText(t)}
           onClose={() => setShowInterpreter(false)}
           onSettled={(m, c) => setSaveMsg(`✓ 실시간 통역 ${m}분 — ${c}크레딧 사용되었습니다`)}
+        />
+      )}
+      {showConnect && (
+        <PatientConnect
+          onClose={() => setShowConnect(false)}
+          onConnected={(cp) => {
+            setShowConnect(false);
+            setTargetPatient({ id: cp.id, name: cp.maskedName });
+            setTargetConsent(cp.consent);
+          }}
+        />
+      )}
+      {showPresets && (
+        <PresetPicker
+          presets={presets ?? []}
+          loading={presets === null}
+          sqlMissing={presetsMissing}
+          onClose={() => setShowPresets(false)}
+          onInsert={insertPreset}
+        />
+      )}
+      {composeFor && (
+        <CareComposer
+          consultationId={composeFor.id}
+          connected={composeFor.connected}
+          onClose={() => {
+            setComposeFor(null);
+            closeOverlay();
+            router.refresh();
+          }}
+          onSent={() => {
+            setCareInfo((v) => (v ? { ...v, unsent: Math.max(0, v.unsent - 1) } : v));
+            setComposeFor(null);
+            closeOverlay();
+            router.refresh();
+          }}
         />
       )}
     </>
