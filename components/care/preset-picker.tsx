@@ -62,7 +62,7 @@ export function PresetPicker({
             ) : list.length === 0 ? (
               <div className="py-16 text-center text-[14px] text-[#5B6470]">
                 <p>아직 만든 세트가 없어요.</p>
-                <p className="mt-1 text-[13px] text-[#8A919A]">설정 → 상담 자료 · 세트에서 만들 수 있어요.</p>
+                <p className="mt-1 text-[13px] text-[#8A919A]">설정 → 상담 세트에서 만들 수 있어요. 만든 뒤 이 창을 다시 열면 보여요.</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

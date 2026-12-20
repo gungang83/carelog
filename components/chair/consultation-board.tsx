@@ -196,23 +196,27 @@ function BoardContent({
     if (!isOpen) return;
     let alive = true;
     void getCareBoardInfo().then((r) => alive && setCareInfo(r)).catch(() => {});
-    if (presets === null) {
-      void listPresets()
-        .then((r) => {
-          if (!alive) return;
-          if (r.ok) setPresets(r.presets);
-          else {
-            setPresets([]);
-            setPresetsMissing(!!r.sqlMissing);
-          }
-        })
-        .catch(() => alive && setPresets([]));
-    }
+    void loadPresets(() => alive);
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
+  const loadPresets = async (alive: () => boolean = () => true) => {
+    try {
+      const r = await listPresets();
+      if (!alive()) return;
+      if (r.ok) {
+        setPresets(r.presets);
+        setPresetsMissing(false);
+      } else {
+        setPresets((v) => v ?? []);
+        setPresetsMissing(!!r.sqlMissing);
+      }
+    } catch {
+      if (alive()) setPresets((v) => v ?? []);
+    }
+  };
   const insertPreset = (p: ConsultPreset, values: Record<string, string>) => {
     const lines = presetLines(p, values);
     const blocks: ({ text: string } | { image: string })[] = [
@@ -1305,7 +1309,10 @@ function BoardContent({
               {/* spec 045 — 상담 세트: 이야기·자료·영상·주의사항을 한 번에 담는다 */}
               <button
                 type="button"
-                onClick={() => setShowPresets(true)}
+                onClick={() => {
+                  setShowPresets(true);
+                  void loadPresets();
+                }}
                 className="relative flex flex-col items-center justify-center rounded-xl border border-[#E8C9BC] bg-[#FDF7F4] px-1 py-2 text-[#8E3A25] transition hover:bg-[#FBF0EB] active:scale-95"
               >
                 <Icon name="layers" size={22} />

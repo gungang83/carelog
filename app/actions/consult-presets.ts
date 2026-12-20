@@ -45,8 +45,9 @@ function toPreset(r: Record<string, unknown>, assets: Map<string, PresetAsset>):
 export async function listPresets(): Promise<{ ok: true; presets: ConsultPreset[] } | (Fail & { sqlMissing?: boolean })> {
   const institutionId = await getMyInstitutionId();
   if (!institutionId) return { ok: false, message: "기관 정보를 찾을 수 없습니다." };
-  const supabase = await createServerSupabaseClient();
-  const { data, error } = await supabase
+  // getMyInstitutionId = 로그인 + 멤버십 확인 끝 → 그 기관 것만 서버 키로 읽는다(쓰기와 같은 길)
+  const admin = createAdminSupabaseClient();
+  const { data, error } = await admin
     .from("consult_presets")
     .select(COLS)
     .eq("institution_id", institutionId)

@@ -38,6 +38,11 @@ export function ConsultPresetsManager({ assets }: { assets: ConsultAsset[] }) {
   function save() {
     if (!edit) return;
     setMsg("");
+    const bad = edit.video_links.find((v) => (v.title.trim() || v.url.trim()) && !/^https:\/\//.test(v.url.trim()));
+    if (bad) {
+      setMsg(`'${bad.title.trim() || "영상"}' 주소를 https://로 시작하게 넣어 주세요.`);
+      return;
+    }
     start(async () => {
       const r = await savePreset(edit);
       if (!r.ok) return setMsg(r.message);
@@ -162,23 +167,26 @@ export function ConsultPresetsManager({ assets }: { assets: ConsultAsset[] }) {
           <p className="mb-1 text-xs font-semibold text-slate-500">영상으로 한 번 더 (유튜브 등 https 링크)</p>
           <div className="space-y-1.5">
             {edit.video_links.map((v, i) => (
-              <div key={i} className="flex gap-1.5">
+              <div key={i} className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
                 <input
                   value={v.title}
                   onChange={(e) => setEdit({ ...edit, video_links: edit.video_links.map((x, k) => (k === i ? { ...x, title: e.target.value } : x)) })}
                   placeholder="영상 이름"
-                  className={`${field} h-10 w-40`}
+                  className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none focus:border-[#B04B32] sm:w-44 sm:shrink-0"
                 />
                 <input
                   value={v.url}
                   onChange={(e) => setEdit({ ...edit, video_links: edit.video_links.map((x, k) => (k === i ? { ...x, url: e.target.value } : x)) })}
-                  placeholder="https://youtu.be/…"
-                  className={`${field} h-10 flex-1`}
+                  placeholder="영상 주소 붙여넣기 (https://youtu.be/…)"
+                  inputMode="url"
+                  className={`h-10 min-w-0 flex-1 rounded-lg border bg-white px-3 text-sm outline-none focus:border-[#B04B32] ${
+                    v.url && !/^https:\/\//.test(v.url.trim()) ? "border-red-300" : "border-slate-300"
+                  }`}
                 />
                 <button
                   type="button"
                   onClick={() => setEdit({ ...edit, video_links: edit.video_links.filter((_, k) => k !== i) })}
-                  className="h-10 rounded-lg px-2 text-xs text-slate-400 hover:text-slate-600"
+                  className="h-10 shrink-0 whitespace-nowrap rounded-lg px-2 text-xs text-slate-400 hover:text-slate-600"
                 >
                   빼기
                 </button>
