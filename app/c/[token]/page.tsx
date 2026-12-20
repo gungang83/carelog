@@ -16,7 +16,12 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   let title = "케어가 도착했어요";
   if (isCareToken(token)) {
     const admin = createAdminSupabaseClient();
-    const { data } = await admin.from("patient_shares").select("title, institution_id").eq("share_token", token).maybeSingle();
+    let { data } = await admin.from("patient_shares").select("title, institution_id").eq("share_token", token).maybeSingle();
+    if (!data) {
+      // spec 046 — 가족·외부 연락처가 받은 자기 링크
+      const { data: rc } = await admin.from("care_recipients").select("share_id").eq("token", token).maybeSingle();
+      if (rc) ({ data } = await admin.from("patient_shares").select("title, institution_id").eq("id", rc.share_id as string).maybeSingle());
+    }
     if (data) {
       const { data: inst } = await admin.from("institutions").select("name").eq("id", data.institution_id as string).maybeSingle();
       title = `${(data.title as string) || "케어"}가 도착했어요${inst?.name ? ` · ${inst.name}` : ""}`;
@@ -34,6 +39,16 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 export default async function CareLinkPage({ params }: PageProps) {
   const { token } = await params;
   const r = await openCareByToken(token);
+  if (!r.ok && r.reason === "expired_shared") {
+    return (
+      <div className="flex min-h-screen items-center justify-center px-5">
+        <div className="w-full max-w-sm rounded-2xl border border-[#E4E2DC] bg-white p-8 text-center">
+          <h1 className="text-[20px] font-bold text-[#1F2328]">링크 기한이 지났어요</h1>
+          <p className="mt-3 text-[15px] leading-7 text-[#5B6470]">다시 보시려면 병원에 요청해 주세요. 환자분 본인은 휴대폰 번호로 로그인해 언제든 볼 수 있어요.</p>
+        </div>
+      </div>
+    );
+  }
   if (!r.ok) {
     return (
       <div className="flex min-h-screen items-center justify-center px-5">
@@ -62,7 +77,14 @@ export default async function CareLinkPage({ params }: PageProps) {
           footer={
             <>
               <ShareBar shareId={care.id} title={care.doc.careName} owner={care.owner} linkOn={care.linkOn} link={careLinkUrl(token)} />
-              {!care.owner && (
+              {care.via !== "patient" && (
+                <p className="bg-[#FAF9F6] px-6 py-5 text-center text-[13.5px] leading-6 text-[#5B6470]">
+                  이 안내는 {care.patientName}님의 요청으로 보내 드렸어요.
+                  <br />
+                  그만 받으시려면 병원에 알려 주세요.
+                </p>
+              )}
+              {!care.owner && care.via === "patient" && (
                 <div className="bg-[#FAF9F6] px-6 py-5 text-center">
                   <p className="text-[14px] text-[#5B6470]">휴대폰 번호로 로그인하면 지난 케어를 모아 볼 수 있어요.</p>
                   <Link href="/portal/login" className="mt-3 inline-flex h-11 items-center rounded-xl border border-[#E4E2DC] bg-white px-5 text-[14px] font-semibold text-[#1F2328]">

@@ -24,10 +24,11 @@ import {
   type CareToggles,
 } from "@/lib/care/doc";
 import { maskMiddle, maskPhone } from "@/lib/care/mask";
-import { careLinkExpiry, careLinkUrl, isBotUa, isCareToken, newCareToken, recordCareView } from "@/lib/care/link";
+import { careLinkExpiry, careLinkUrl, isBotUa, isCareToken, newCareToken, recordCareView, recordRecipientView } from "@/lib/care/link";
 import { resolveSender, senderOptions, type SenderOption } from "@/lib/sms/senders";
-import { sendSms } from "@/lib/sms/solapi";
 import { insertInvitation, koreanMonthDay } from "@/lib/patient-invite";
+import { deliverCare, resolveTargets } from "@/lib/care/deliver";
+import { pickCount, type ConsentMethod, type DeliveryResult, type RecipientPicks } from "@/lib/care/recipients";
 
 type Fail = { ok: false; message: string };
 
@@ -224,18 +225,22 @@ export async function sendCare(params: {
   toggles: CareToggles;
   senderKey?: string | null;
   consent: boolean;
-  consentMethod?: "staff" | "self_kiosk";
+  consentMethod?: ConsentMethod;
   /** 쉬운 말로 다듬은 직원 메모(켰을 때만) */
   memo?: string[];
-}): Promise<{ ok: true; shareId: string; link: string } | (Fail & { needConsent?: boolean; needSender?: boolean })> {
+  /** spec 046 — 받는 사람(없으면 환자 본인만) */
+  recipients?: RecipientPicks;
+}): Promise<{ ok: true; shareId: string; link: string | null; results: DeliveryResult[] } | (Fail & { needConsent?: boolean; needSender?: boolean })> {
   const auth = await requireStaff();
   if (!auth.ok) return auth;
   const r = await getCareContext(params.consultationId);
   if (!r.ok) return r;
   const ctx = r.ctx;
   if (!ctx.patient) return { ok: false, message: "먼저 환자를 연결해 주세요." };
-  if (!ctx.patient.hasPhone) return { ok: false, message: "환자 휴대폰 번호(010)가 없어요." };
-  if (!ctx.consentDone && !params.consent) {
+  const picks: RecipientPicks = params.recipients ?? { self: true, family: [], staff: [], contacts: [] };
+  if (pickCount(picks) === 0) return { ok: false, message: "받는 사람을 한 명 이상 골라 주세요." };
+  if (picks.self && !ctx.patient.hasPhone) return { ok: false, message: "환자 휴대폰 번호(010)가 없어요. 환자 본인을 빼고 보호자에게 보내 주세요." };
+  if (picks.self && !ctx.consentDone && !params.consent) {
     return { ok: false, message: "처음 보내는 환자예요 — 받기 동의를 확인해 주세요.", needConsent: true };
   }
 
@@ -257,9 +262,15 @@ export async function sendCare(params: {
 
   const { data: p } = await admin.from("patient").select("phone").eq("id", ctx.patient.id).maybeSingle();
   const phone = digitsOf(p?.phone ?? "");
+  const resolved = await resolveTargets({ admin, institutionId: auth.institutionId, userId: auth.userId, patient: { id: ctx.patient.id, name: ctx.patient.name, phone }, picks });
+  if (!resolved.ok) return resolved;
+  if (resolved.targets.length === 0) {
+    return { ok: false, message: `보낼 수 있는 사람이 없어요${resolved.skipped.length ? ` — ${resolved.skipped.map((x) => `${x.label}: ${x.error}`).join(", ")}` : ""}.` };
+  }
+
   const { author_name } = await getMyAuthorInfo().catch(() => ({ author_name: null }));
   const now = new Date().toISOString();
-  const token = newCareToken();
+  const token = picks.self ? newCareToken() : null;
 
   const base = {
     institution_id: auth.institutionId,
@@ -274,7 +285,7 @@ export async function sendCare(params: {
   };
   const { data: share, error } = await admin
     .from("patient_shares")
-    .insert({ ...base, kind: "care", care: doc, share_token: token, link_expires_at: careLinkExpiry(), sender_phone: sender.phone })
+    .insert({ ...base, kind: "care", care: doc, share_token: token, link_expires_at: token ? careLinkExpiry() : null, sender_phone: sender.phone })
     .select("id")
     .single();
   if (error || !share) {
@@ -282,50 +293,73 @@ export async function sendCare(params: {
     return { ok: false, message: sqlMissing ? "새 기능 SQL을 먼저 실행해 주세요(spec 045)." : `저장 실패: ${error?.message ?? "원인 미상"}` };
   }
 
-  // 동의 기록 + 포털 연결용 초대(로그인하면 '받은 케어'에 모인다)
-  const inv = await insertInvitation(admin, {
-    institution_id: auth.institutionId,
-    patient_id: ctx.patient.id,
-    phone,
-    consent_given: ctx.consentDone || params.consent,
-    invited_by: auth.userId,
-    share_id: share.id,
-  });
-  if (inv.ok && params.consent && params.consentMethod) {
-    await admin.from("patient_invitations").update({ consent_method: params.consentMethod }).eq("id", inv.id);
+  // 본인에게 보낼 때만 — 동의 기록 + 포털 연결용 초대(로그인하면 '받은 케어'에 모인다)
+  let invId: string | null = null;
+  if (picks.self) {
+    const inv = await insertInvitation(admin, {
+      institution_id: auth.institutionId,
+      patient_id: ctx.patient.id,
+      phone,
+      consent_given: ctx.consentDone || params.consent,
+      invited_by: auth.userId,
+      share_id: share.id,
+    });
+    if (inv.ok) {
+      invId = inv.id;
+      if (params.consent && params.consentMethod) await admin.from("patient_invitations").update({ consent_method: params.consentMethod }).eq("id", inv.id);
+    }
   }
 
-  const link = careLinkUrl(token);
-  const when = koreanMonthDay(ctx.consultedAt);
-  const contact = doc.contactPhone;
-  const text =
-    `[${ctx.institutionName}] ${ctx.patient.name}님, ${when ? `${when} ` : ""}나눈 이야기를 '${ctx.careName}'로 담아 보내 드려요. 아래에서 확인해 주세요.` +
-    `\n${link}${contact ? `\n문의: ${ctx.institutionName} ${contact}` : ""}`;
-  const sms = await sendSms(phone, text, { from: sender.from });
-  if (!sms.ok) {
-    if (inv.ok) await admin.from("patient_invitations").delete().eq("id", inv.id);
+  const results = await deliverCare(
+    {
+      admin,
+      institutionId: auth.institutionId,
+      userId: auth.userId,
+      shareId: share.id as string,
+      patient: { id: ctx.patient.id, name: ctx.patient.name, phone },
+      selfToken: token,
+      careName: ctx.careName,
+      institutionName: ctx.institutionName,
+      when: koreanMonthDay(ctx.consultedAt),
+      contactPhone: doc.contactPhone,
+      from: sender.from,
+      picks,
+    },
+    resolved.targets,
+  );
+  const all = [...results, ...resolved.skipped];
+  if (!results.some((x) => x.ok)) {
+    if (invId) await admin.from("patient_invitations").delete().eq("id", invId);
     await admin.from("patient_shares").delete().eq("id", share.id);
-    return { ok: false, message: sms.message ?? "문자 발송에 실패했어요." };
+    return { ok: false, message: results.find((x) => x.error)?.error ?? "보내지 못했어요." };
+  }
+  const selfOk = results.some((x) => x.kind === "patient" && x.ok);
+  if (picks.self && !selfOk) {
+    // 본인 문자만 실패 — 본인 링크는 꺼 두고(받지 못한 링크) 나머지는 그대로
+    await admin.from("patient_shares").update({ share_token: null }).eq("id", share.id);
+    if (invId) await admin.from("patient_invitations").delete().eq("id", invId);
   }
 
   // 가입·알림 허용한 환자에게는 푸시도(비차단)
-  void (async () => {
-    const { sendPushToPatient } = await import("@/app/actions/patient-portal");
-    const { data: links } = await admin.from("patient_account_links").select("patient_account_id").eq("patient_id", ctx.patient!.id);
-    for (const l of links ?? []) {
-      await sendPushToPatient(l.patient_account_id as string, {
-        title: `${ctx.careName}가 도착했어요`,
-        body: `${ctx.institutionName}에서 보낸 오늘의 케어`,
-        url: `/portal/s/${share.id}`,
-      }).catch(() => {});
-    }
-  })().catch(() => {});
+  if (selfOk) {
+    void (async () => {
+      const { sendPushToPatient } = await import("@/app/actions/patient-portal");
+      const { data: links } = await admin.from("patient_account_links").select("patient_account_id").eq("patient_id", ctx.patient!.id);
+      for (const l of links ?? []) {
+        await sendPushToPatient(l.patient_account_id as string, {
+          title: `${ctx.careName}가 도착했어요`,
+          body: `${ctx.institutionName}에서 보낸 오늘의 케어`,
+          url: `/portal/s/${share.id}`,
+        }).catch(() => {});
+      }
+    })().catch(() => {});
+  }
 
   const supabase = await createServerSupabaseClient();
   await supabase.from("consultation").update({ sms_sent_at: now }).eq("id", ctx.consultationId);
   revalidatePath("/");
   revalidatePath(`/patients/${ctx.patient.id}`);
-  return { ok: true, shareId: share.id as string, link };
+  return { ok: true, shareId: share.id as string, link: selfOk && token ? careLinkUrl(token) : null, results: all };
 }
 
 // ── ④ 안 보낸 케어 ──────────────────────────────────────────────────
@@ -449,6 +483,8 @@ export type PublicCare = {
   linkOn: boolean;
   isCare: boolean; // spec 045로 보낸 케어(아니면 예전 '상담 안내')
   token: string | null;
+  /** spec 046 — 누구의 링크로 열었나(가족·외부 = 환자 요청으로 받은 사람) */
+  via: "patient" | "family" | "contact";
 };
 
 async function myPatientIds(): Promise<string[]> {
@@ -491,14 +527,18 @@ async function toPublic(row: Record<string, unknown>, owner: boolean): Promise<P
     linkOn: !!row.share_token,
     isCare: (row.care as CareDoc | null)?.v === 1,
     token: owner ? ((row.share_token as string | null) ?? null) : null,
+    via: "patient",
   };
 }
 
 /** 링크로 열기 — 로그인 없이. 기한이 지났으면 expired(로그인하면 계속 볼 수 있음) */
-export async function openCareByToken(token: string): Promise<{ ok: true; care: PublicCare } | { ok: false; reason: "notfound" | "expired" }> {
+export async function openCareByToken(
+  token: string,
+): Promise<{ ok: true; care: PublicCare } | { ok: false; reason: "notfound" | "expired" | "expired_shared" }> {
   if (!isCareToken(token)) return { ok: false, reason: "notfound" };
   const admin = createAdminSupabaseClient();
   const { data, error } = await admin.from("patient_shares").select(SHARE_COLS).eq("share_token", token).maybeSingle();
+  if (!error && !data) return openRecipientToken(token);
   if (error || !data || !data.sent_at) return { ok: false, reason: "notfound" };
   const mine = (await myPatientIds()).includes(String(data.patient_id));
   const expired = data.link_expires_at && new Date(data.link_expires_at as string).getTime() < Date.now();
@@ -521,6 +561,25 @@ export async function openCareByToken(token: string): Promise<{ ok: true; care: 
     await recordCareView(data.id as string, key);
   }
   return { ok: true, care: await toPublic(data, mine) };
+}
+
+/** spec 046 — 가족·외부 연락처가 받은 자기 링크(기한 뒤 로그인 이어 보기 없음 → 병원에 다시 요청) */
+async function openRecipientToken(token: string): Promise<{ ok: true; care: PublicCare } | { ok: false; reason: "notfound" | "expired_shared" }> {
+  const admin = createAdminSupabaseClient();
+  const { data: rc, error } = await admin.from("care_recipients").select("id, share_id, kind, link_expires_at").eq("token", token).maybeSingle();
+  if (error || !rc) return { ok: false, reason: "notfound" };
+  if (rc.link_expires_at && new Date(rc.link_expires_at as string).getTime() < Date.now()) return { ok: false, reason: "expired_shared" };
+  const { data } = await admin.from("patient_shares").select(SHARE_COLS).eq("id", rc.share_id as string).maybeSingle();
+  if (!data || !data.sent_at) return { ok: false, reason: "notfound" };
+  const h = await headers();
+  const ua = h.get("user-agent");
+  if (!isBotUa(ua)) {
+    const jar = await cookies();
+    const key = jar.get("cl_dev")?.value ?? `${h.get("x-forwarded-for") ?? ""}|${ua ?? ""}`;
+    await recordRecipientView(rc.id as string, key);
+  }
+  const care = await toPublic(data, false);
+  return { ok: true, care: { ...care, linkOn: true, via: rc.kind === "contact" ? "contact" : "family" } };
 }
 
 /** 포털(로그인)에서 한 건 */

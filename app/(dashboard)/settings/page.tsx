@@ -24,6 +24,7 @@ import { getSmsSenders } from "@/app/actions/sms-sender";
 import { MessengerSettings } from "@/components/settings/messenger-settings";
 import { getMessengerState } from "@/app/actions/messenger";
 import { CareSettings } from "@/components/settings/care-settings";
+import { CareRecipientListsSettings } from "@/components/settings/care-recipient-lists-settings";
 import { ConsultPresetsManager } from "@/components/settings/consult-presets-manager";
 import { getConsultSettings } from "@/app/actions/consult-settings";
 import {
@@ -164,11 +165,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             id="send"
             emoji="📩"
             title="환자에게 보내기"
-            subtitle="케어 이름 · 보내는 번호 · 대표번호 · 안 보낸 케어 알림 · 슬랙"
+            subtitle="케어 이름 · 보내는 번호 · 받는 사람 명단 · 안 보낸 케어 알림 · 슬랙"
             defaultOpen={!!slackResult}
           >
             <CareSettings initial={consultSettings} institutionName={institution.name} slackConnected={!!messenger?.slack} />
             {smsSenders && <SmsSendersSettings initial={smsSenders} />}
+            <CareRecipientListsSettings />
             <PatientMessageSettings initial={consultSettings} />
             {messenger && <MessengerSettings initial={messenger} result={slackResult} />}
           </CollapsibleSection>

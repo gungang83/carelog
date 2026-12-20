@@ -646,3 +646,19 @@ Supabase auth.users와 patient_accounts를 연결. Google OAuth 가입 시 생�
 | `institutions.consult_settings` | `care_name` · `care_reminder{enabled, after_minutes, start, end, days, digest, push, slack_channel, slack_dm}` (jsonb, SQL 불필요) | — |
 
 - 기존 `institutions.sms_sender_phone`(확인된 것)은 마이그레이션이 `institution_sms_senders` 기본 번호로 옮김. 표가 없으면 코드가 옛 칼럼을 계속 읽음.
+
+
+## 케어 받는 사람 (2026-12-21, spec 046) — 마이그레이션 `20261221000001_care_recipients.sql`
+
+| 테이블 | 내용 | RLS |
+|---|---|---|
+| `patient_contacts` 신규 | 환자에게 딸린 가족·보호자: name · phone(숫자) · relation(guardian/spouse/child/parent/sibling/other) · always(늘 같이 받기) · consent_at · consent_method(self_kiosk/staff/guardian) · consent_by · active(false = 동의 철회) · unique(patient_id, phone) | 멤버 읽기 / 쓰기 서버 |
+| `care_contacts` 신규 | 기관 외부 연락처: name · phone · memo · opted_out(받지 않음) · unique(institution_id, phone) | 정책 0(서버 전용) |
+| `care_recipient_lists` 신규 | 받는 사람 명단: name(기관 내 unique) · description · always(직원만 있는 명단만) · display_order · used_at | 정책 0 |
+| `care_recipient_list_members` 신규 | 명단 사람: member_type staff(user_id) / contact(contact_id → care_contacts cascade) | 정책 0 |
+| `care_recipients` 신규 | 케어 한 통의 받는 사람 한 줄: share_id → patient_shares cascade · kind(patient/family/staff/contact) · name · relation · phone · token(사람별 링크, 부분 unique, null = 꺼짐/실패) · link_expires_at(90일) · channel(sms/push) · status(sent/failed/skipped) · error · consent_method/at · first/last_viewed_at · view_count | 정책 0 |
+| `care_recipient_views` 신규 | (recipient_id, day, device 해시) PK — 받는 사람 링크 기기·하루 1회 열람 | 정책 0 |
+
+- 환자 본인 링크는 계속 `patient_shares.share_token`(spec 045). 본인 없이 가족·직원에게만 보내면 share_token = null.
+- `/c/[token]`은 patient_shares.share_token을 먼저 찾고, 없으면 care_recipients.token을 찾는다.
+- 표가 없을 때(SQL 실행 전): 받는 사람 칸은 "새 기능 SQL을 먼저 실행해 주세요(spec 046)"만 보이고 환자 본인에게 보내기는 그대로 동작(받는 사람 줄 기록은 조용히 건너뜀).

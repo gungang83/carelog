@@ -93,6 +93,7 @@ export function PatientConsultations({
     has_audio: r.has_audio,
     patient_id: r.patient_id,
     patient_name: r.patient_name ?? patientName,
+    sms_sent_at: r.sms_sent_at,
   });
 
   return (

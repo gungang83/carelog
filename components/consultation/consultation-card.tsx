@@ -10,6 +10,8 @@ import { type RichTextEditorHandle } from "@/components/rich-text-editor";
 import { ChairPatientSearch } from "@/components/chair/chair-patient-search";
 import { ReviewFlags } from "@/components/consultation/review-flags";
 import { CareComposer } from "@/components/care/care-composer";
+import dynamic from "next/dynamic";
+import { maskMiddle } from "@/lib/care/mask";
 import { renderContentHtml } from "@/lib/content-html";
 import { stripMarkdownMarkers } from "@/lib/summary-format";
 import { updateChairRecordContent, deleteChairRecord } from "@/app/actions/chairs";
@@ -17,6 +19,9 @@ import { deleteConsultation } from "@/app/actions/consultations";
 import { requestDetailedResummary } from "@/app/actions/transcription-jobs";
 import type { Participant } from "@/lib/types/database";
 import type { ReviewFlag } from "@/lib/review-flags";
+
+// spec 046 — 보낸 케어 창은 누를 때만 불러온다(카드 목록 로딩에 영향 없음)
+const SentCareSheet = dynamic(() => import("@/components/care/sent-care").then((m) => m.SentCareSheet), { ssr: false });
 
 // spec 021 — 홈/records 공용 상담 카드. 연결/미연결 구분해 동일 액션 제공
 //   (전체복사·음성듣기·편집·삭제·환자연결) + 확인 꼬리표. 카드별 상태는 로컬 관리.
@@ -31,6 +36,8 @@ export type CardRecord = {
   has_audio: boolean;
   patient_id?: string | null;
   patient_name?: string | null;
+  /** spec 046 — 케어를 보낸 적 있으면 [케어 보냄] → 받는 사람·열어 봄·더하기 */
+  sms_sent_at?: string | null;
 };
 
 function stripHtml(html: string): string {
@@ -68,6 +75,9 @@ export function ConsultationCard({
   const [isDeleteConfirm, setDeleteConfirm] = useState(false);
   const [isViewing, setViewing] = useState(false);
   const [isSharing, setSharing] = useState(false); // spec 038 환자에게 보내기
+  const [sentOpen, setSentOpen] = useState(false); // spec 046 보낸 케어
+  const [sentLocal, setSentLocal] = useState(false);
+  const careSent = !!record.sms_sent_at || sentLocal;
   const [editContent, setEditContent] = useState("");
   const [editPrescriptions, setEditPrescriptions] = useState<string[]>([]);
   const [editChairId, setEditChairId] = useState<string>("");
@@ -294,6 +304,13 @@ export function ConsultationCard({
                 className="inline-flex min-h-8 items-center gap-1 rounded-xl border border-[#E8C9BC] bg-[#FDF7F4] px-3 text-xs font-semibold text-[#8E3A25] hover:bg-[#FBF0EB]">
                 환자에게 보내기
               </button>
+              {careSent && record.patient_id && (
+                <button type="button" onClick={() => setSentOpen(true)}
+                  title="누구에게 보냈는지·열어 봤는지 보고, 받는 사람을 더하거나 링크를 끕니다"
+                  className="inline-flex min-h-8 items-center gap-1 rounded-xl border border-[#E8C9BC] bg-white px-3 text-xs font-semibold text-[#8E3A25] hover:bg-[#FDF7F4]">
+                  케어 보냄
+                </button>
+              )}
               {/* 편집 = 연결 여부와 관계없이 이 자리에서(홈·환자 페이지 동일) */}
               <button type="button" onClick={startEdit}
                 className="inline-flex min-h-8 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50">편집</button>
@@ -322,8 +339,16 @@ export function ConsultationCard({
               }}
               onSent={() => {
                 setSharing(false);
+                setSentLocal(true);
                 void onMutated();
               }}
+            />
+          )}
+          {sentOpen && record.patient_id && (
+            <SentCareSheet
+              consultationId={record.id}
+              patient={{ id: record.patient_id, maskedName: maskMiddle(record.patient_name ?? ""), maskedPhone: "", hasPhone: false }}
+              onClose={() => setSentOpen(false)}
             />
           )}
 

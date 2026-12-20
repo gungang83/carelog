@@ -10,7 +10,7 @@ import { Icon, Sheet, SheetHead } from "@/components/care/ui";
 
 export type ConnectedPatient = { id: string; name: string; maskedName: string; consent?: { method: "self_kiosk" | "staff" } };
 
-function fmtPhone(d: string): string {
+export function fmtPhone(d: string): string {
   if (!d.startsWith("010")) return d;
   const a = d.slice(0, 3);
   const b = d.slice(3, 7);
@@ -18,7 +18,7 @@ function fmtPhone(d: string): string {
   return [a, b, c].filter(Boolean).join(" - ");
 }
 
-function Numpad({ onKey, size = "md", disabled }: { onKey: (k: string) => void; size?: "md" | "lg"; disabled?: boolean }) {
+export function Numpad({ onKey, size = "md", disabled }: { onKey: (k: string) => void; size?: "md" | "lg"; disabled?: boolean }) {
   const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "erase", "0", "clear"];
   const h = size === "lg" ? "h-[72px] text-[30px]" : "h-16 text-[26px]";
   return (

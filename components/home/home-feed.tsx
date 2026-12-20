@@ -137,6 +137,7 @@ export function HomeFeed({
           has_audio: item.rec.has_audio,
           patient_id: item.rec.patient_id,
           patient_name: item.rec.patient_name,
+          sms_sent_at: item.rec.sms_sent_at,
         };
 
   return (

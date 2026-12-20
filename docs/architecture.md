@@ -880,3 +880,21 @@ components/oral/perio-editor.tsx        applyVoice — 문장 단위 일괄 기�
       lib/messenger/slack — 금지어·전화번호 모양 검사 후 발송, invalid_auth 등 → status=broken
 글꼴: app/c/layout.tsx 에서만 IBM Plex Sans KR + Gowun Batang(preload false — 직원 화면 로딩 영향 없음)
 ```
+
+
+## 케어 받는 사람 (2026-12-21, spec 046)
+```
+보내기 화면(components/care/care-composer) ─ 받는 사람 칸 components/care/recipients-panel
+   환자 본인(기본) · 가족·보호자 칩(늘 같이 받기 = 미리 고름) · [+ 가족·보호자](FamilySheet: 숫자패드 → 관계 → 동의 화면)
+   [+ 직원](케어로그 알림) · [명단에서 ▾] · [+ 번호로](classifyNumber: 본인/가족/외부 연락처/다른 환자 ⚠ → addCareContact)
+   "보낼 사람 N명 · 문자 N통 · 알림 N" · 최대 6명 · 이 사람들을 명단으로 저장(대표·관리자)
+sendCare(recipients) → lib/care/deliver.resolveTargets(서버에서 동의·받지 않음·같은 번호·인원 다시 확인)
+                     → deliverCare: 본인 = share_token 문자 / 가족·외부 = 사람마다 새 토큰 문자 / 직원 = 푸시 + 알림함
+                     → care_recipients 한 줄씩(결과 · 동의 · 링크)
+열람: /c/[token] → openCareByToken → (없으면) openRecipientToken → recordRecipientView · 만료 = expired_shared("병원에 다시 요청")
+보낸 뒤: 상담 카드 [케어 보냄] → components/care/sent-care(SentCareSheet, 누를 때만 불러옴)
+        listSentCare · setRecipientLink(off/regen) · setCareLink(본인) · addCareRecipients(같은 케어를 새 사람에게만)
+설정 #send → components/settings/care-recipient-lists-settings(명단 · 외부 연락처, 대표·관리자)
+환자 페이지 → components/patients/patient-contacts(가족·보호자 · 동의 기록 · 늘 같이 받기 · 끄기)
+서버: app/actions/care-recipients.ts · 공용 타입 lib/care/recipients.ts
+```

@@ -10,6 +10,10 @@ import { htmlToLines } from "@/lib/patient-share";
 import { CareCard } from "@/components/care/care-card";
 import { PatientConnect, type ConnectedPatient } from "@/components/care/patient-connect";
 import { Icon, Sheet, SheetHead, Switch } from "@/components/care/ui";
+import { getRecipientOptions } from "@/app/actions/care-recipients";
+import { RecipientsPanel, initialPicks, recipientSummary } from "@/components/care/recipients-panel";
+import { DeliveryList } from "@/components/care/sent-care";
+import { emptyPicks, type ConsentMethod, type DeliveryResult, type RecipientOptions, type RecipientPicks } from "@/lib/care/recipients";
 
 function fmt(d: string): string {
   const s = d.replace(/\D/g, "");
@@ -38,9 +42,13 @@ export function CareComposer({
   const [memo, setMemo] = useState<string[] | null>(null);
   const [sender, setSender] = useState("");
   const [consent, setConsent] = useState(false);
-  const [consentMethod, setConsentMethod] = useState<"staff" | "self_kiosk">("staff");
+  const [consentMethod, setConsentMethod] = useState<ConsentMethod>("staff");
   const [connectOpen, setConnectOpen] = useState(false);
-  const [sent, setSent] = useState<{ link: string } | null>(null);
+  const [sent, setSent] = useState<{ link: string | null; results: DeliveryResult[] } | null>(null);
+  const [options, setOptions] = useState<RecipientOptions | null>(null);
+  const [picks, setPicks] = useState<RecipientPicks>(emptyPicks());
+  const [contactOk, setContactOk] = useState(false);
+  const [optFor, setOptFor] = useState<string | null>(null); // 받는 사람을 불러온 환자
   const [msg, setMsg] = useState("");
   const [isPending, start] = useTransition();
   const [polishing, startPolish] = useTransition();
@@ -52,6 +60,19 @@ export function CareComposer({
     setToggles((t) => t ?? r.ctx.toggles);
     setSender((s) => s || r.ctx.defaultSender);
     setMemo((m) => m ?? r.ctx.parts.memo);
+    // 받는 사람 — 환자가 바뀌었을 때만 다시(가족 연락처는 환자에게 딸림)
+    const pid = r.ctx.patient?.id ?? null;
+    if (pid !== optFor || !options) {
+      setOptFor(pid);
+      const o = await getRecipientOptions(pid);
+      if (o.ok) {
+        setOptions(o.options);
+        setPicks(initialPicks(o.options, r.ctx.patient));
+      } else {
+        setOptions(null);
+        setPicks({ ...emptyPicks(), self: !!r.ctx.patient?.hasPhone });
+      }
+    }
   }
 
   useEffect(() => {
@@ -108,6 +129,7 @@ export function CareComposer({
 
   function send() {
     if (!ctx || !toggles) return;
+    if (picks.contacts.length && !contactOk) return setMsg("번호로 고른 분께 보내는 것에 환자분 동의를 확인해 주세요.");
     setMsg("");
     start(async () => {
       const r = await sendCare({
@@ -117,12 +139,13 @@ export function CareComposer({
         consent,
         consentMethod: consent ? consentMethod : undefined,
         memo: toggles.memo && memo ? memo : undefined,
+        recipients: picks,
       });
       if (!r.ok) {
         setMsg(r.message);
         return;
       }
-      setSent({ link: r.link });
+      setSent({ link: r.link, results: r.results });
     });
   }
 
@@ -131,19 +154,26 @@ export function CareComposer({
   if (sent) {
     return (
       <Sheet onClose={() => (onSent ? onSent() : onClose())} label="보냈어요">
-        <div className="flex flex-col items-center gap-4 px-8 py-12 text-center">
+        <div className="flex flex-col items-center gap-4 overflow-y-auto px-8 py-12 text-center">
           <span className="flex h-16 w-16 items-center justify-center rounded-full bg-[#B04B32] text-white">
             <Icon name="check" size={34} strokeWidth={2.2} />
           </span>
-          <h2 className="text-[22px] font-bold">{ctx?.patient?.maskedName ?? ""}님께 보냈어요</h2>
-          <p className="text-[14px] text-[#5B6470]">환자분이 열어 보면 상담 카드에 표시돼요.</p>
-          <button
-            type="button"
-            onClick={() => void navigator.clipboard?.writeText(sent.link).then(() => setMsg("링크를 복사했어요."))}
-            className="flex h-11 items-center gap-2 rounded-xl border border-[#E4E2DC] bg-white px-4 text-[14px] font-semibold text-[#1F2328]"
-          >
-            <Icon name="link" size={17} /> 링크 복사
-          </button>
+          <h2 className="text-[22px] font-bold">
+            {sent.results.filter((x) => x.ok).length > 1 || !sent.link
+              ? `${sent.results.filter((x) => x.ok).length}명에게 보냈어요`
+              : `${ctx?.patient?.maskedName ?? ""}님께 보냈어요`}
+          </h2>
+          <p className="text-[14px] text-[#5B6470]">열어 보면 상담 카드의 [케어 보냄]에서 확인할 수 있어요.</p>
+          {sent.results.length > 1 || sent.results.some((x) => !x.ok) ? <DeliveryList results={sent.results} /> : null}
+          {sent.link && (
+            <button
+              type="button"
+              onClick={() => void navigator.clipboard?.writeText(sent.link!).then(() => setMsg("링크를 복사했어요."))}
+              className="flex h-11 items-center gap-2 rounded-xl border border-[#E4E2DC] bg-white px-4 text-[14px] font-semibold text-[#1F2328]"
+            >
+              <Icon name="link" size={17} /> 환자 본인 링크 복사
+            </button>
+          )}
           {msg && <p className="text-[13px] text-[#5B6470]">{msg}</p>}
           <button
             type="button"
@@ -203,7 +233,7 @@ export function CareComposer({
                   </div>
                 )}
                 {ctx.patient && !ctx.patient.hasPhone && (
-                  <p className="rounded-xl bg-[#FFF8E8] px-4 py-3 text-[13.5px] text-[#8A5A0A]">이 환자에게 휴대폰 번호(010)가 없어요. 환자 정보에서 번호를 넣어 주세요.</p>
+                  <p className="rounded-xl bg-[#FFF8E8] px-4 py-3 text-[13.5px] text-[#8A5A0A]">이 환자에게 휴대폰 번호(010)가 없어요. 보호자에게 보내거나 환자 정보에서 번호를 넣어 주세요.</p>
                 )}
                 {ctx.alreadySent && <p className="rounded-xl bg-[#F4F8FC] px-4 py-3 text-[13.5px] text-[#1D5F99]">이 기록은 이미 한 번 보냈어요. 다시 보내면 새 케어로 한 번 더 가요.</p>}
 
@@ -284,6 +314,18 @@ export function CareComposer({
                   </ul>
                 </section>
 
+                {ctx.patient && options && (
+                  <RecipientsPanel
+                    patient={ctx.patient}
+                    options={options}
+                    onOptions={setOptions}
+                    picks={picks}
+                    onPicks={setPicks}
+                    contactOk={contactOk}
+                    onContactOk={setContactOk}
+                  />
+                )}
+
                 <section className="space-y-3">
                   <h3 className="text-[13px] font-semibold text-[#5B6470]">보내는 방법</h3>
                   <div className="space-y-2 rounded-2xl border border-[#E4E2DC] bg-white p-4 text-[14.5px]">
@@ -315,18 +357,40 @@ export function CareComposer({
                         </span>
                       </label>
                     )}
-                    {ctx.patient && !ctx.consentDone && (
-                      <label className="flex min-h-11 items-start gap-3 pt-1">
+                    {ctx.patient && !ctx.consentDone && picks.self && (
+                      <div className="flex min-h-11 items-start gap-3 pt-1">
                         <span className="w-20 shrink-0 pt-0.5 text-[#5B6470]">받기 동의</span>
                         {consent && consentMethod === "self_kiosk" ? (
                           <span className="font-semibold text-[#2F6B2C]">환자분이 화면에서 동의했어요</span>
                         ) : (
-                          <>
-                            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-5 w-5 accent-[#1D5F99]" />
-                            <span className="text-[13.5px] leading-5">처음 보내는 분이에요. 문자 링크로 받는 것에 환자분이 동의했어요.</span>
-                          </>
+                          <div className="space-y-1.5">
+                            <label className="flex items-start gap-3">
+                              <input
+                                type="checkbox"
+                                checked={consent && consentMethod === "staff"}
+                                onChange={(e) => {
+                                  setConsent(e.target.checked);
+                                  setConsentMethod("staff");
+                                }}
+                                className="mt-0.5 h-5 w-5 accent-[#1D5F99]"
+                              />
+                              <span className="text-[13.5px] leading-5">처음 보내는 분이에요. 문자 링크로 받는 것에 환자분이 동의했어요.</span>
+                            </label>
+                            <label className="flex items-start gap-3">
+                              <input
+                                type="checkbox"
+                                checked={consent && consentMethod === "guardian"}
+                                onChange={(e) => {
+                                  setConsent(e.target.checked);
+                                  setConsentMethod("guardian");
+                                }}
+                                className="mt-0.5 h-5 w-5 accent-[#1D5F99]"
+                              />
+                              <span className="text-[13.5px] leading-5">보호자가 대신 동의했어요</span>
+                            </label>
+                          </div>
                         )}
-                      </label>
+                      </div>
                     )}
                   </div>
                 </section>
@@ -337,11 +401,19 @@ export function CareComposer({
                 <button
                   type="button"
                   onClick={send}
-                  disabled={isPending || !ctx.patient || !ctx.patient.hasPhone}
+                  disabled={isPending || !ctx.patient || recipientSummary(picks).total === 0}
                   className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#B04B32] text-[17px] font-bold text-white transition hover:bg-[#8E3A25] disabled:bg-[#D9B8AC]"
                 >
                   <Icon name="send" size={19} />
-                  {isPending ? "보내는 중…" : ctx.patient ? `${ctx.patient.maskedName}님께 보내기` : "환자를 먼저 연결해 주세요"}
+                  {isPending
+                    ? "보내는 중…"
+                    : !ctx.patient
+                      ? "환자를 먼저 연결해 주세요"
+                      : recipientSummary(picks).total === 0
+                        ? "받는 사람을 골라 주세요"
+                        : picks.self && recipientSummary(picks).total === 1
+                          ? `${ctx.patient.maskedName}님께 보내기`
+                          : `${recipientSummary(picks).total}명에게 보내기`}
                 </button>
               </div>
             </div>

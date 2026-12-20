@@ -6,6 +6,7 @@ import { PatientConsultations } from "@/components/patients/patient-consultation
 import { PatientOralExams } from "@/components/patients/patient-oral-exams";
 import { PatientEditForm } from "@/components/patient-edit-form";
 import { PatientPortalStatus } from "@/components/patient/patient-portal-status";
+import { PatientContacts } from "@/components/patients/patient-contacts";
 import { formatPhoneForList } from "@/lib/patient-search";
 import { formatResidentNoForList } from "@/lib/rrn-core";
 
@@ -120,6 +121,11 @@ export default async function PatientConsultationPage({
       {/* spec 040 — 잇몸 기록(치주 차트) 회차 — 상담 없이도 시작 가능 */}
       <section className="rounded-2xl border border-rose-100 bg-white p-6 shadow-sm shadow-rose-100/60">
         <PatientOralExams patientId={String(patient.id)} patientName={patient.name} />
+      </section>
+
+      {/* spec 046 — 케어를 같이 받을 가족·보호자(동의 기록) */}
+      <section className="rounded-2xl border border-sky-100 bg-white p-6 shadow-sm shadow-sky-100/60">
+        <PatientContacts patientId={String(patient.id)} patientName={patient.name} />
       </section>
 
       <section className="rounded-2xl border border-sky-100 bg-white p-6 shadow-sm shadow-sky-100/60">

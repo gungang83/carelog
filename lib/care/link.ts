@@ -52,3 +52,22 @@ export async function recordCareView(shareId: string, deviceKey: string): Promis
     /* 비차단 */
   }
 }
+
+/** spec 046 — 가족·외부 연락처 링크 열람(받는 사람별) */
+export async function recordRecipientView(recipientId: string, deviceKey: string): Promise<void> {
+  try {
+    const admin = createAdminSupabaseClient();
+    const day = kstDay();
+    const device = createHash("sha256").update(`carelog-care-rview:${day}:${deviceKey}`).digest("hex").slice(0, 32);
+    const { error } = await admin.from("care_recipient_views").insert({ recipient_id: recipientId, day, device });
+    if (error) return;
+    const { data } = await admin.from("care_recipients").select("first_viewed_at, view_count").eq("id", recipientId).maybeSingle();
+    const now = new Date().toISOString();
+    await admin
+      .from("care_recipients")
+      .update({ first_viewed_at: (data?.first_viewed_at as string | null) ?? now, last_viewed_at: now, view_count: ((data?.view_count as number | null) ?? 0) + 1 })
+      .eq("id", recipientId);
+  } catch {
+    /* 비차단 */
+  }
+}
