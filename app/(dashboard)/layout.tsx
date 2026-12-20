@@ -17,6 +17,7 @@ import { ChairProvider } from "@/components/chair/chair-provider";
 import { RecordingGuard } from "@/components/chair/recording-guard";
 import { ChairOverlay } from "@/components/chair/chair-overlay";
 import { ConsultationBoard } from "@/components/chair/consultation-board";
+import { CareComposerHost } from "@/components/care/composer-host";
 import { LiveAlertsProvider } from "@/components/notifications/live-alerts-provider";
 import { RouteTracker } from "@/components/usage/route-tracker";
 import type { Participant } from "@/lib/types/database";
@@ -88,6 +89,7 @@ export default async function DashboardLayout({
       <BadgeManager />
       <ChairOverlay />
       <ConsultationBoard institutionId={activeInstitutionId ?? ""} labEnabled={labEnabled} />
+      <CareComposerHost />
       <RecordingGuard />
       <LiveAlertsProvider
         institutionId={activeInstitutionId ?? ""}

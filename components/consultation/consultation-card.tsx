@@ -9,7 +9,7 @@ import { ConsultationEditor } from "@/components/chair/consultation-editor";
 import { type RichTextEditorHandle } from "@/components/rich-text-editor";
 import { ChairPatientSearch } from "@/components/chair/chair-patient-search";
 import { ReviewFlags } from "@/components/consultation/review-flags";
-import { CareComposer } from "@/components/care/care-composer";
+import { openCareComposer } from "@/components/care/composer-host";
 import dynamic from "next/dynamic";
 import { maskMiddle } from "@/lib/care/mask";
 import { renderContentHtml } from "@/lib/content-html";
@@ -74,7 +74,6 @@ export function ConsultationCard({
   const [isLinking, setLinking] = useState(false);
   const [isDeleteConfirm, setDeleteConfirm] = useState(false);
   const [isViewing, setViewing] = useState(false);
-  const [isSharing, setSharing] = useState(false); // spec 038 환자에게 보내기
   const [sentOpen, setSentOpen] = useState(false); // spec 046 보낸 케어
   const [sentLocal, setSentLocal] = useState(false);
   const careSent = !!record.sms_sent_at || sentLocal;
@@ -299,7 +298,16 @@ export function ConsultationCard({
                   className="inline-flex min-h-8 items-center rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-semibold text-sky-700 hover:bg-sky-100">환자 연결</button>
               )}
               {/* spec 045 — 케어로 보내기(미리보기에서 담을 것 고르기 · 환자 미연결이면 번호로 연결부터) */}
-              <button type="button" onClick={() => setSharing(true)}
+              <button type="button"
+                onClick={() =>
+                  openCareComposer({
+                    consultationId: record.id,
+                    onDone: (sent) => {
+                      if (sent) setSentLocal(true);
+                      void onMutated();
+                    },
+                  })
+                }
                 title="이 상담에서 담을 것을 골라 환자에게 링크로 보냅니다"
                 className="inline-flex min-h-8 items-center gap-1 rounded-xl border border-[#E8C9BC] bg-[#FDF7F4] px-3 text-xs font-semibold text-[#8E3A25] hover:bg-[#FBF0EB]">
                 환자에게 보내기
@@ -330,20 +338,6 @@ export function ConsultationCard({
           )}
 
           {extra}
-          {isSharing && (
-            <CareComposer
-              consultationId={record.id}
-              onClose={() => {
-                setSharing(false);
-                void onMutated();
-              }}
-              onSent={() => {
-                setSharing(false);
-                setSentLocal(true);
-                void onMutated();
-              }}
-            />
-          )}
           {sentOpen && record.patient_id && (
             <SentCareSheet
               consultationId={record.id}

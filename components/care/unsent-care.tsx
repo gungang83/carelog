@@ -1,9 +1,9 @@
 "use client";
 
 // spec 045 §6 — 안 보낸 케어: 오늘 / 최근 7일 · 이름은 가림(누르는 동안만 다 보기) · [보내기] [환자 연결] [안 보내도 돼요]
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { listUnsentCare, skipCare, type UnsentCare } from "@/app/actions/care";
-import { CareComposer } from "@/components/care/care-composer";
+import { openCareComposer } from "@/components/care/composer-host";
 import { Icon } from "@/components/care/ui";
 
 function hhmm(iso: string): string {
@@ -23,7 +23,7 @@ export function UnsentCareList({ onChanged, compact = false }: { onChanged?: (co
   const [tab, setTab] = useState<"today" | "week">("today");
   const [reveal, setReveal] = useState(false);
   const [err, setErr] = useState("");
-  const [sending, setSending] = useState<string | null>(null);
+  const tabPicked = useRef(false);
   const [undo, setUndo] = useState<UnsentCare | null>(null);
   const [, start] = useTransition();
 
@@ -35,6 +35,11 @@ export function UnsentCareList({ onChanged, compact = false }: { onChanged?: (co
       return;
     }
     setItems(r.items);
+    // 오늘 건이 없고 지난 7일에 있으면 7일 탭으로(홈 배너는 7일 기준으로 센다)
+    if (!tabPicked.current) {
+      tabPicked.current = true;
+      setTab(r.items.some((i) => isToday(i.createdAt)) || r.items.length === 0 ? "today" : "week");
+    }
     setStats({ sent: r.sentToday, opened: r.openedToday });
     onChanged?.(r.items.length);
   }, [onChanged]);
@@ -129,7 +134,7 @@ export function UnsentCareList({ onChanged, compact = false }: { onChanged?: (co
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSending(it.id)}
+                  onClick={() => openCareComposer({ consultationId: it.id, onDone: () => void load() })}
                   className={`h-11 rounded-xl px-4 text-[14px] font-bold ${
                     it.patientId ? "bg-[#B04B32] text-white hover:bg-[#8E3A25]" : "border border-[#1D5F99] bg-white text-[#1D5F99] hover:bg-[#F4F8FC]"
                   }`}
@@ -153,19 +158,6 @@ export function UnsentCareList({ onChanged, compact = false }: { onChanged?: (co
         )}
       </div>
 
-      {sending && (
-        <CareComposer
-          consultationId={sending}
-          onClose={() => {
-            setSending(null);
-            void load();
-          }}
-          onSent={() => {
-            setSending(null);
-            void load();
-          }}
-        />
-      )}
     </div>
   );
 }

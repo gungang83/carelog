@@ -892,6 +892,7 @@ sendCare(recipients) → lib/care/deliver.resolveTargets(서버에서 동의·�
                      → deliverCare: 본인 = share_token 문자 / 가족·외부 = 사람마다 새 토큰 문자 / 직원 = 푸시 + 알림함
                      → care_recipients 한 줄씩(결과 · 동의 · 링크)
 열람: /c/[token] → openCareByToken → (없으면) openRecipientToken → recordRecipientView · 만료 = expired_shared("병원에 다시 요청")
+보내기 창: components/care/composer-host(대시보드 레이아웃에 하나) — 카드·안 보낸 케어는 openCareComposer()로 연다(카드가 다시 그려져도 창 유지)
 보낸 뒤: 상담 카드 [케어 보냄] → components/care/sent-care(SentCareSheet, 누를 때만 불러옴)
         listSentCare · setRecipientLink(off/regen) · setCareLink(본인) · addCareRecipients(같은 케어를 새 사람에게만)
 설정 #send → components/settings/care-recipient-lists-settings(명단 · 외부 연락처, 대표·관리자)
