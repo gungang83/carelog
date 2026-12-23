@@ -9,6 +9,7 @@ import { getMyInstitutionId } from "@/lib/auth/institution";
 import { isPlaceholderName, maskPhone } from "@/lib/care/mask";
 
 type Fail = { ok: false; message: string };
+const NO_TABLE = new Set(["42P01", "PGRST205"]); // 아직 SQL을 실행하지 않은 표
 const PLACEHOLDER_LIKE = "고객님(%)";
 const digits = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "");
 
@@ -196,7 +197,7 @@ export async function mergePatientInto(
   const fail: string[] = [];
   const move = async (table: string) => {
     const { error, count } = await admin.from(table).update({ patient_id: Number(toId) }, { count: "exact" }).eq("patient_id", Number(fromId));
-    if (error && !/does not exist|schema cache/i.test(error.message)) fail.push(`${table}: ${error.message}`);
+    if (error && !NO_TABLE.has(error.code)) fail.push(`${table}: ${error.message}`);
     moved += count ?? 0;
   };
 
@@ -218,16 +219,22 @@ export async function mergePatientInto(
   }
 
   for (const t of ["consultation", "patient_shares", "patient_invitations", "patient_account_links", "oral_exams", "patient_contacts", "lab_orders"]) await move(t);
-  if (fail.length) return { ok: false, message: `일부를 옮기지 못해 합치기를 멈췄어요(이름 미지정 환자는 그대로 둠). ${fail[0]}` };
+  if (fail.length) return { ok: false, message: `일부를 옮기지 못해 합치기를 멈췄어요(지운 것은 없어요 — 다시 누르면 이어서 옮겨요). ${fail[0]}` };
   await admin.from("activity_logs").update({ patient_id: Number(toId) }).eq("patient_id", Number(fromId)); // 기록용(실패해도 계속)
 
   // 남은 게 정말 없는지 한 번 더(지우면 cascade로 같이 지워지므로)
   const left = await Promise.all(
-    ["consultation", "patient_shares", "oral_exams"].map((t) => admin.from(t).select("id", { count: "exact", head: true }).eq("patient_id", Number(fromId))),
+    // 환자를 지우면 같이 지워지는 표 전부. 세지 못했으면(오류·null) 남은 것으로 보고 멈춘다. 표 자체가 없으면(42P01·PGRST205) 넘어감
+    ["consultation", "patient_shares", "patient_invitations", "patient_account_links", "oral_exams", "patient_contacts"].map((t) =>
+      admin.from(t).select("id", { count: "exact" }).eq("patient_id", Number(fromId)).limit(1),
+    ),
   );
-  if (left.some((r) => (r.count ?? 0) > 0)) return { ok: false, message: "기록이 남아 있어 이름 미지정 환자를 지우지 않았어요. 다시 시도해 주세요." };
+  if (left.some((r) => (r.error ? !NO_TABLE.has(r.error.code) : r.count !== 0))) return { ok: false, message: "기록이 남아 있어 이름 미지정 환자를 지우지 않았어요. 다시 시도해 주세요." };
 
-  if (fp && !tp) await admin.from("patient").update({ phone: from.phone }).eq("id", toId);
+  if (fp && !tp) {
+    const { error: pe } = await admin.from("patient").update({ phone: from.phone }).eq("id", toId);
+    if (pe) return { ok: false, message: `기록은 옮겼지만 번호를 채우지 못해 이름 미지정 환자를 지우지 않았어요: ${pe.message}` };
+  }
   const { error: de } = await admin.from("patient").delete().eq("id", fromId).eq("institution_id", g.institutionId);
   if (de) return { ok: false, message: `기록은 옮겼지만 이름 미지정 환자를 지우지 못했어요: ${de.message}` };
   touch([fromId, toId]);
