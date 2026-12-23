@@ -13,7 +13,8 @@ import { Icon, Sheet, SheetHead, Switch } from "@/components/care/ui";
 import { getRecipientOptions } from "@/app/actions/care-recipients";
 import { RecipientsPanel, initialPicks, recipientSummary } from "@/components/care/recipients-panel";
 import { DeliveryList } from "@/components/care/sent-care";
-import { nim, realName } from "@/lib/care/mask";
+import { isPlaceholderName, nim, realName } from "@/lib/care/mask";
+import { NamePatientButton } from "@/components/patients/name-patient";
 import { emptyPicks, type ConsentMethod, type DeliveryResult, type RecipientOptions, type RecipientPicks } from "@/lib/care/recipients";
 
 function fmt(d: string): string {
@@ -49,6 +50,7 @@ export function CareComposer({
   const [options, setOptions] = useState<RecipientOptions | null>(null);
   const [picks, setPicks] = useState<RecipientPicks>(emptyPicks());
   const [contactOk, setContactOk] = useState(false);
+  const [named, setNamed] = useState(""); // spec 047 ③ 보낸 직후 이름 넣음
   const [optFor, setOptFor] = useState<string | null>(null); // 받는 사람을 불러온 환자
   const [msg, setMsg] = useState("");
   const [isPending, start] = useTransition();
@@ -165,6 +167,26 @@ export function CareComposer({
               : `${nim(ctx?.patient?.maskedName)}께 보냈어요`}
           </h2>
           <p className="text-[14px] text-[#5B6470]">열어 보면 상담 카드의 [케어 보냄]에서 확인할 수 있어요.</p>
+          {ctx?.patient && isPlaceholderName(ctx.patient.name) && (
+            // spec 047 ③ — 번호로만 보낸 분: 상담 직후라 성함을 알 때가 많다(비워 두고 닫아도 됨)
+            <div className="w-full rounded-2xl border border-amber-200 bg-amber-50/70 p-4 text-left">
+              {named ? (
+                <p className="text-[14px] font-semibold text-amber-900">{named}</p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-3">
+                  <p className="min-w-0 flex-1 text-[14px] text-amber-900">
+                    <b>이름 미지정</b>으로 등록돼 있어요. 성함을 아시면 지금 넣어 주세요.
+                  </p>
+                  <NamePatientButton
+                    patientId={ctx.patient.id}
+                    last4={ctx.patient.name.replace(/\D/g, "")}
+                    className="h-11 shrink-0 rounded-xl bg-[#1D5F99] px-4 text-[14px] font-semibold text-white"
+                    onDone={(r) => setNamed(r.merged ? `${r.name}님 기록으로 합쳤어요.` : `'${r.name}'(으)로 이름을 넣었어요.`)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
           {sent.results.length > 1 || sent.results.some((x) => !x.ok) ? <DeliveryList results={sent.results} /> : null}
           {sent.link && (
             <button

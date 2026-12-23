@@ -899,3 +899,16 @@ sendCare(recipients) → lib/care/deliver.resolveTargets(서버에서 동의·�
 환자 페이지 → components/patients/patient-contacts(가족·보호자 · 동의 기록 · 늘 같이 받기 · 끄기)
 서버: app/actions/care-recipients.ts · 공용 타입 lib/care/recipients.ts
 ```
+
+
+## 이름 미지정 환자 (2026-12-23, spec 047)
+```
+이름 미지정 = patient.name "고객님(1234)" (번호로만 먼저 보낸 분)
+① 상담 카드 환자 칸 "이름 미지정 · …1234" + [이름 넣기] ┐
+   환자 페이지 머리 [이름 넣기]                          ├→ components/patients/name-patient (NamePatientSheet)
+③ 보내기 끝 화면 "성함을 아시면 지금 넣어 주세요"         ┘     이름 치는 동안 findPatientsByName → [같은 분 · 합치기] mergePatientInto / [새 이름으로] namePatient
+② 홈 "이름 미지정 환자 n명" (UnnamedPatientsBanner) → /patients/unnamed (UnnamedPatientsList)
+④ /c/[token] 본인 링크 + 이름 미지정 → components/care/name-suggest → suggestCareName → patient.name_suggested
+   → 직원 [이름 넣기] 창 맨 위 "환자분이 '○○'(이)라고 남겼어요 [맞아요]" (바로 바꾸지 않음)
+서버: app/actions/patient-name.ts · suggestCareName은 app/actions/care.ts
+```

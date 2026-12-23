@@ -662,3 +662,14 @@ Supabase auth.users와 patient_accounts를 연결. Google OAuth 가입 시 생�
 - 환자 본인 링크는 계속 `patient_shares.share_token`(spec 045). 본인 없이 가족·직원에게만 보내면 share_token = null.
 - `/c/[token]`은 patient_shares.share_token을 먼저 찾고, 없으면 care_recipients.token을 찾는다.
 - 표가 없을 때(SQL 실행 전): 받는 사람 칸은 "새 기능 SQL을 먼저 실행해 주세요(spec 046)"만 보이고 환자 본인에게 보내기는 그대로 동작(받는 사람 줄 기록은 조용히 건너뜀).
+
+
+## 이름 미지정 환자 (2026-12-23, spec 047) — 마이그레이션 `20261223000001_patient_name_suggest.sql`
+
+| 칼럼 | 내용 |
+|---|---|
+| `patient.name_suggested` | 환자분이 케어 링크에서 남긴 성함(확인 전 제안). 직원이 [맞아요]를 누르면 `name`으로 옮기고 지움 |
+| `patient.name_suggested_at` | 남긴 시각 |
+
+- "이름 미지정" = `patient.name`이 `고객님(뒤4자리)`인 환자(번호만으로 등록, spec 045). 판별은 코드 `lib/care/mask.isPlaceholderName`.
+- 합치기(`mergePatientInto`)는 표 구조 변경 없이 `patient_id`를 옮긴다: consultation · patient_shares · patient_invitations · patient_account_links · oral_exams · patient_contacts · lab_orders (+ activity_logs). 남은 기록이 없을 때만 이름 미지정 환자를 지운다(cascade 보호).

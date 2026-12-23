@@ -1,3 +1,4 @@
+import { NameSuggest } from "@/components/care/name-suggest";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { openCareByToken } from "@/app/actions/care";
@@ -76,6 +77,7 @@ export default async function CareLinkPage({ params }: PageProps) {
           sentAt={care.sentAt}
           footer={
             <>
+              {care.askName && care.via === "patient" && <NameSuggest token={token} />}
               <ShareBar shareId={care.id} title={care.doc.careName} owner={care.owner} linkOn={care.linkOn} link={careLinkUrl(token)} />
               {care.via !== "patient" && (
                 <p className="bg-[#FAF9F6] px-6 py-5 text-center text-[13.5px] leading-6 text-[#5B6470]">

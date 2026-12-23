@@ -495,6 +495,8 @@ export type PublicCare = {
   token: string | null;
   /** spec 046 — 누구의 링크로 열었나(가족·외부 = 환자 요청으로 받은 사람) */
   via: "patient" | "family" | "contact";
+  /** spec 047 ④ — 이름 없이 등록한 분이 본인 링크로 열었을 때 성함 남기기 칸(이미 남겼으면 false) */
+  askName: boolean;
 };
 
 async function myPatientIds(): Promise<string[]> {
@@ -523,7 +525,7 @@ async function toPublic(row: Record<string, unknown>, owner: boolean): Promise<P
   const admin = createAdminSupabaseClient();
   const [{ data: inst }, { data: pat }] = await Promise.all([
     admin.from("institutions").select("name").eq("id", row.institution_id as string).maybeSingle(),
-    admin.from("patient").select("name").eq("id", row.patient_id as number).maybeSingle(),
+    admin.from("patient").select("*").eq("id", row.patient_id as number).maybeSingle(),
   ]);
   const instName = (inst?.name as string) ?? "병원";
   const doc = (row.care as CareDoc | null)?.v === 1 ? (row.care as CareDoc) : fallbackDoc(row, instName);
@@ -538,7 +540,28 @@ async function toPublic(row: Record<string, unknown>, owner: boolean): Promise<P
     isCare: (row.care as CareDoc | null)?.v === 1,
     token: owner ? ((row.share_token as string | null) ?? null) : null,
     via: "patient",
+    // name_suggested 칼럼이 없으면(SQL 전) 칸을 띄우지 않음 — 남겨도 저장할 곳이 없으므로
+    askName: isPlaceholderName(name) && !!pat && "name_suggested" in pat && !(pat as Record<string, unknown>).name_suggested,
   };
+}
+
+/**
+ * spec 047 ④ — 이름 없이 등록한 분이 케어 링크에서 성함을 남김. 바로 바꾸지 않고 "제안"으로만 둔다
+ *   (확인되지 않은 입력 — 직원이 [맞아요]를 눌러야 이름이 바뀜). 본인 링크(patient_shares.share_token)로만.
+ */
+export async function suggestCareName(token: string, name: string): Promise<{ ok: true } | Fail> {
+  if (!isCareToken(token)) return { ok: false, message: "열 수 없는 링크예요." };
+  const n = name.trim().replace(/\s+/g, " ").replace(/[<>]/g, "").slice(0, 20);
+  if (n.length < 2) return { ok: false, message: "성함을 두 글자 이상 적어 주세요." };
+  const admin = createAdminSupabaseClient();
+  const { data: share } = await admin.from("patient_shares").select("patient_id, link_expires_at").eq("share_token", token).maybeSingle();
+  if (!share) return { ok: false, message: "열 수 없는 링크예요." };
+  if (share.link_expires_at && new Date(share.link_expires_at as string).getTime() < Date.now()) return { ok: false, message: "링크 기한이 지났어요." };
+  const { data: p } = await admin.from("patient").select("*").eq("id", share.patient_id as number).maybeSingle();
+  if (!p || !isPlaceholderName(p.name as string)) return { ok: true }; // 이미 이름이 있으면 조용히 끝
+  if ((p as Record<string, unknown>).name_suggested) return { ok: true };
+  const { error } = await admin.from("patient").update({ name_suggested: n, name_suggested_at: new Date().toISOString() }).eq("id", p.id as number);
+  return error ? { ok: false, message: "지금은 남길 수 없어요. 병원에 알려 주세요." } : { ok: true };
 }
 
 /** 링크로 열기 — 로그인 없이. 기한이 지났으면 expired(로그인하면 계속 볼 수 있음) */
@@ -589,7 +612,7 @@ async function openRecipientToken(token: string): Promise<{ ok: true; care: Publ
     await recordRecipientView(rc.id as string, key);
   }
   const care = await toPublic(data, false);
-  return { ok: true, care: { ...care, linkOn: true, via: rc.kind === "contact" ? "contact" : "family" } };
+  return { ok: true, care: { ...care, linkOn: true, via: rc.kind === "contact" ? "contact" : "family", askName: false } };
 }
 
 /** 포털(로그인)에서 한 건 */

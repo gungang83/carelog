@@ -11,7 +11,8 @@ import { ChairPatientSearch } from "@/components/chair/chair-patient-search";
 import { ReviewFlags } from "@/components/consultation/review-flags";
 import { openCareComposer } from "@/components/care/composer-host";
 import dynamic from "next/dynamic";
-import { maskMiddle } from "@/lib/care/mask";
+import { isPlaceholderName, maskMiddle } from "@/lib/care/mask";
+import { NamePatientButton } from "@/components/patients/name-patient";
 import { renderContentHtml } from "@/lib/content-html";
 import { stripMarkdownMarkers } from "@/lib/summary-format";
 import { updateChairRecordContent, deleteChairRecord } from "@/app/actions/chairs";
@@ -165,7 +166,19 @@ export function ConsultationCard({
             {chairName(record.chair_id)}
           </span>
         )}
-        {linked ? (
+        {linked && record.patient_id && isPlaceholderName(record.patient_name) ? (
+          // spec 047 — 번호로만 먼저 등록한 분: 바로 이름 넣기(같은 분이면 합치기)
+          <span className="inline-flex items-center gap-1.5">
+            <span className="rounded-md bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800">
+              이름 미지정 · …{(record.patient_name ?? "").replace(/\D/g, "")}
+            </span>
+            <NamePatientButton
+              patientId={record.patient_id}
+              last4={(record.patient_name ?? "").replace(/\D/g, "")}
+              onDone={() => void onMutated()}
+            />
+          </span>
+        ) : linked ? (
           record.patient_id && !inPatientPage ? (
             // 환자 이름 → 그 환자 페이지(상담 기록 전체·새 상담)
             <Link

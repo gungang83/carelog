@@ -7,6 +7,8 @@ import { PatientOralExams } from "@/components/patients/patient-oral-exams";
 import { PatientEditForm } from "@/components/patient-edit-form";
 import { PatientPortalStatus } from "@/components/patient/patient-portal-status";
 import { PatientContacts } from "@/components/patients/patient-contacts";
+import { NamePatientHeaderAction } from "@/components/patients/name-patient";
+import { isPlaceholderName } from "@/lib/care/mask";
 import { formatPhoneForList } from "@/lib/patient-search";
 import { formatResidentNoForList } from "@/lib/rrn-core";
 
@@ -95,9 +97,16 @@ export default async function PatientConsultationPage({
         <p className="text-xs font-medium uppercase tracking-wide text-sky-600">
           상담 기록
         </p>
-        <h1 className="mt-1 text-2xl font-semibold text-slate-900">
-          {patient.name}
-        </h1>
+        {isPlaceholderName(patient.name) ? (
+          <div className="mt-1 flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-semibold text-slate-900">이름 미지정</h1>
+            <NamePatientHeaderAction patientId={String(patient.id)} last4={patient.name.replace(/\D/g, "")} />
+          </div>
+        ) : (
+          <h1 className="mt-1 text-2xl font-semibold text-slate-900">
+            {patient.name}
+          </h1>
+        )}
         <p className="mt-1 text-sm text-slate-600">
           {patient.chart_no ? `차트번호 ${patient.chart_no}` : "차트번호 없음"}
           {phoneMasked ? ` · ${phoneMasked}` : " · 연락처 없음"}

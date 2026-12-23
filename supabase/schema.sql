@@ -1112,3 +1112,9 @@ create table if not exists public.care_recipient_views (
   primary key (recipient_id, day, device)
 );
 alter table public.care_recipient_views enable row level security;
+
+
+-- spec 047 — 이름 미지정 환자 (마이그레이션 20261223000001_patient_name_suggest.sql)
+-- spec 047 — 이름 미지정 환자: 환자분이 케어 링크에서 남긴 성함(확인 전 제안). 직원이 [맞아요]를 눌러야 이름이 바뀐다.
+alter table public.patient add column if not exists name_suggested text;
+alter table public.patient add column if not exists name_suggested_at timestamptz;

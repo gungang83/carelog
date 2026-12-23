@@ -11,6 +11,7 @@ import { WorkspaceHelpBanner } from "@/components/help/workspace-help-banner";
 import { LiveSessionsBanner } from "@/components/notifications/live-sessions-banner";
 import { AnnouncementTicker } from "@/components/announcements/announcement-ticker";
 import { UnsentCareBanner } from "@/components/care/unsent-care-banner";
+import { UnnamedPatientsBanner } from "@/components/patients/unnamed-patients";
 import { searchConsultations } from "@/app/actions/consultations";
 import { getAllUnlinkedRecords } from "@/app/actions/chairs";
 import { getActiveAnnouncements } from "@/app/actions/announcements";
@@ -41,6 +42,7 @@ export default async function Home() {
 
       {/* spec 045 — 안 보낸 케어(건수만 · 이름 없음) */}
       <UnsentCareBanner />
+      <UnnamedPatientsBanner />
 
       {/* 다른 기기에서 상담 작성 중이면 실시간 표시 (C-05 1단계, PII 없는 메타) */}
       <LiveSessionsBanner institutionId={institutionId ?? ""} />
