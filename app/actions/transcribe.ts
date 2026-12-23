@@ -54,8 +54,10 @@ async function aiMessage(
     institutionId,
     userEmail,
   });
+  // 길이 한도에 걸려 끊긴 요약은 조용히 저장하지 않고 끝에 알린다(상세 재요약으로 다시)
+  const text = r.truncated ? `${r.text}\n\n(요약이 길어 끝부분이 잘렸어요 — [상세 재요약]으로 다시 만들 수 있어요)` : r.text;
   return {
-    content: [{ type: "text" as const, text: r.text }],
+    content: [{ type: "text" as const, text }],
     usage: { input_tokens: r.tokensIn, output_tokens: r.tokensOut },
   };
 }
@@ -224,7 +226,7 @@ async function runBasic(
   let tokensOut = 0;
   try {
     const message = await aiMessage("summary", {
-      max_tokens: 1024,
+      max_tokens: 4000,
       messages: [{ role: "user", content: SUMMARY_PROMPT(transcription) }],
     });
     const block = message.content[0];
@@ -281,7 +283,7 @@ async function runDetailed(
   let tokensOut = 0;
   try {
     const message = await aiMessage("summary", {
-      max_tokens: 1500,
+      max_tokens: 4000,
       messages: [{ role: "user", content: DETAILED_SUMMARY_PROMPT(t.text) }],
     });
     const block = message.content[0];
@@ -318,7 +320,7 @@ async function runDental(
   let tokensOut = 0;
   try {
     const message = await aiMessage("summary", {
-      max_tokens: 1500,
+      max_tokens: 4000,
       messages: [{ role: "user", content: DENTAL_PROMPT(t.text) }],
     });
     const block = message.content[0];
@@ -383,7 +385,7 @@ async function runMultilingual(
   let tokensOut = 0;
   try {
     const message = await aiMessage("summary", {
-      max_tokens: 2048,
+      max_tokens: 6000,
       messages: [
         {
           role: "user",
@@ -578,7 +580,7 @@ export async function summarizeChunkTranscript(
   if (!clients.ok) return { ok: false, message: clients.message };
   try {
     const message = await aiMessage("summary", {
-      max_tokens: 1500,
+      max_tokens: 4000,
       messages: [{ role: "user", content: SUMMARY_PROMPT(fullText) }],
     });
     const block = message.content[0];

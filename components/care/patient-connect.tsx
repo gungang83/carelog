@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { careConsentDone, createCarePatient, findCarePatients, type CarePatientHit } from "@/app/actions/care";
 import { composeHangul, DOUBLE, isConsonant, isVowel, KEY_ROWS } from "@/lib/hangul-compose";
 import { Icon, Sheet, SheetHead } from "@/components/care/ui";
+import { UNNAMED } from "@/lib/care/mask";
 
 export type ConnectedPatient = { id: string; name: string; maskedName: string; consent?: { method: "self_kiosk" | "staff" } };
 
@@ -234,7 +235,8 @@ function SelfEntry({ onClose, onConnected, onStaff }: { onClose: () => void; onC
     if (d.length !== 11) return setMsg("휴대폰 번호 11자리를 눌러 주세요.");
     start(async () => {
       const r = await findCarePatients(d);
-      const hits = r.ok ? r.hits : [];
+      // 이름 없이 등록된 분(이름 미지정)은 "○○님 맞으세요?"로 묻지 않고 이름부터 — 넣은 이름으로 바뀐다
+      const hits = (r.ok ? r.hits : []).filter((h) => h.maskedName !== UNNAMED);
       setMatch(hits);
       if (hits.length) setStep("confirm");
       else setStep("name");

@@ -13,6 +13,7 @@ import { Icon, Sheet, SheetHead, Switch } from "@/components/care/ui";
 import { getRecipientOptions } from "@/app/actions/care-recipients";
 import { RecipientsPanel, initialPicks, recipientSummary } from "@/components/care/recipients-panel";
 import { DeliveryList } from "@/components/care/sent-care";
+import { nim, realName } from "@/lib/care/mask";
 import { emptyPicks, type ConsentMethod, type DeliveryResult, type RecipientOptions, type RecipientPicks } from "@/lib/care/recipients";
 
 function fmt(d: string): string {
@@ -149,7 +150,7 @@ export function CareComposer({
     });
   }
 
-  const patientName = ctx?.patient?.name ?? "";
+  const patientName = realName(ctx?.patient?.name); // 이름 없이 등록한 분은 미리보기에서도 이름 빼고
 
   if (sent) {
     return (
@@ -161,7 +162,7 @@ export function CareComposer({
           <h2 className="text-[22px] font-bold">
             {sent.results.filter((x) => x.ok).length > 1 || !sent.link
               ? `${sent.results.filter((x) => x.ok).length}명에게 보냈어요`
-              : `${ctx?.patient?.maskedName ?? ""}님께 보냈어요`}
+              : `${nim(ctx?.patient?.maskedName)}께 보냈어요`}
           </h2>
           <p className="text-[14px] text-[#5B6470]">열어 보면 상담 카드의 [케어 보냄]에서 확인할 수 있어요.</p>
           {sent.results.length > 1 || sent.results.some((x) => !x.ok) ? <DeliveryList results={sent.results} /> : null}
@@ -412,7 +413,7 @@ export function CareComposer({
                       : recipientSummary(picks).total === 0
                         ? "받는 사람을 골라 주세요"
                         : picks.self && recipientSummary(picks).total === 1
-                          ? `${ctx.patient.maskedName}님께 보내기`
+                          ? `${nim(ctx.patient.maskedName)}께 보내기`
                           : `${recipientSummary(picks).total}명에게 보내기`}
                 </button>
               </div>

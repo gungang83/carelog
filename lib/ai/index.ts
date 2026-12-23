@@ -33,6 +33,8 @@ export type AskResult = {
   model: string;
   tokensIn: number;
   tokensOut: number;
+  /** 길이 한도에 걸려 끝이 잘림(anthropic stop_reason max_tokens · openai finish_reason length) */
+  truncated?: boolean;
 };
 
 function serviceKey(p: AiProvider): string | null {
@@ -87,7 +89,13 @@ async function callProvider(step: RouteStep, input: AskInput): Promise<Omit<AskR
       .map((b) => (b.type === "text" ? b.text : ""))
       .join("")
       .trim();
-    return { text, model: msg.model ?? step.model, tokensIn: msg.usage?.input_tokens ?? 0, tokensOut: msg.usage?.output_tokens ?? 0 };
+    return {
+      text,
+      model: msg.model ?? step.model,
+      tokensIn: msg.usage?.input_tokens ?? 0,
+      tokensOut: msg.usage?.output_tokens ?? 0,
+      truncated: msg.stop_reason === "max_tokens",
+    };
   }
   const res = await new OpenAI({ apiKey: key }).chat.completions.create({
     model: step.model,
@@ -103,6 +111,7 @@ async function callProvider(step: RouteStep, input: AskInput): Promise<Omit<AskR
     model: res.model ?? step.model,
     tokensIn: res.usage?.prompt_tokens ?? 0,
     tokensOut: res.usage?.completion_tokens ?? 0,
+    truncated: res.choices[0]?.finish_reason === "length",
   };
 }
 

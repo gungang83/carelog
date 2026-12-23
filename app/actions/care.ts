@@ -23,7 +23,7 @@ import {
   type CareParts,
   type CareToggles,
 } from "@/lib/care/doc";
-import { maskMiddle, maskPhone } from "@/lib/care/mask";
+import { isPlaceholderName, maskMiddle, maskPhone, realName } from "@/lib/care/mask";
 import { careLinkExpiry, careLinkUrl, isBotUa, isCareToken, newCareToken, recordCareView, recordRecipientView } from "@/lib/care/link";
 import { resolveSender, senderOptions, type SenderOption } from "@/lib/sms/senders";
 import { insertInvitation, koreanMonthDay } from "@/lib/patient-invite";
@@ -91,7 +91,17 @@ export async function createCarePatient(input: { phone: string; name?: string })
   const d = digitsOf(input.phone);
   if (!/^01[016789]\d{7,8}$/.test(d)) return { ok: false, message: "휴대폰 번호 11자리를 확인해 주세요." };
   const exist = await findCarePatients(d);
-  if (exist.ok && exist.hits.length > 0) return { ok: true, patient: exist.hits[0] };
+  if (exist.ok && exist.hits.length > 0) {
+    const hit = exist.hits[0];
+    const given = (input.name ?? "").trim().slice(0, 20);
+    // 전에 이름 없이 등록된 분이 이번에 이름을 넣었으면 그 이름으로
+    if (given && isPlaceholderName(hit.name)) {
+      const supabase = await createServerSupabaseClient();
+      await supabase.from("patient").update({ name: given }).eq("id", hit.id).eq("institution_id", auth.institutionId);
+      return { ok: true, patient: { ...hit, name: given, maskedName: maskMiddle(given) } };
+    }
+    return { ok: true, patient: hit };
+  }
   const name = (input.name ?? "").trim().slice(0, 20) || `고객님(${d.slice(-4)})`;
   const phone = `${d.slice(0, 3)}-${d.slice(3, d.length - 4)}-${d.slice(-4)}`;
   const supabase = await createServerSupabaseClient();
@@ -521,7 +531,7 @@ async function toPublic(row: Record<string, unknown>, owner: boolean): Promise<P
   return {
     id: row.id as string,
     doc,
-    patientName: owner ? name : maskMiddle(name),
+    patientName: realName(name) ? (owner ? name : maskMiddle(name)) : "", // 이름 없이 등록 = 이름 빼고
     sentAt: ((row.sent_at as string) ?? (row.created_at as string)) || new Date().toISOString(),
     owner,
     linkOn: !!row.share_token,

@@ -79,7 +79,7 @@ export default async function CareLinkPage({ params }: PageProps) {
               <ShareBar shareId={care.id} title={care.doc.careName} owner={care.owner} linkOn={care.linkOn} link={careLinkUrl(token)} />
               {care.via !== "patient" && (
                 <p className="bg-[#FAF9F6] px-6 py-5 text-center text-[13.5px] leading-6 text-[#5B6470]">
-                  이 안내는 {care.patientName}님의 요청으로 보내 드렸어요.
+                  이 안내는 {care.patientName ? `${care.patientName}님` : "환자분"}의 요청으로 보내 드렸어요.
                   <br />
                   그만 받으시려면 병원에 알려 주세요.
                 </p>

@@ -25,6 +25,7 @@ import {
 } from "@/lib/care/recipients";
 import { Numpad, fmtPhone } from "@/components/care/patient-connect";
 import { Icon, Sheet, SheetHead } from "@/components/care/ui";
+import { UNNAMED, nim } from "@/lib/care/mask";
 
 export type PanelPatient = { id: string; maskedName: string; maskedPhone: string; hasPhone: boolean };
 
@@ -430,7 +431,7 @@ export function FamilySheet({ patient, onClose, onPickExisting }: { patient: Pan
         setName(r.contact.name);
       }
       if (r.type === "otherPatient" && !warn) {
-        setWarn(`이 번호는 다른 환자(${r.maskedName}님) 번호예요. 가족이 맞는지 한 번 더 확인해 주세요.`);
+        setWarn(`이 번호는 다른 환자${r.maskedName === UNNAMED ? "" : `(${r.maskedName}님)`} 번호예요. 가족이 맞는지 한 번 더 확인해 주세요.`);
         return;
       }
       setStep("who");
@@ -529,7 +530,7 @@ export function FamilySheet({ patient, onClose, onPickExisting }: { patient: Pan
               <br />
               오늘 상담 내용을 보내 드릴까요?
             </p>
-            <p className="text-[14px] text-[#5B6470]">{patient.maskedName}님의 상담 기록이 이 번호로 문자 링크로 가요.</p>
+            <p className="text-[14px] text-[#5B6470]">{nim(patient.maskedName)}의 상담 기록이 이 번호로 문자 링크로 가요.</p>
             {msg && <p className="text-[13.5px] text-[#B04B32]">{msg}</p>}
             <button
               type="button"
@@ -595,7 +596,7 @@ function NumberSheet({
         return onContact(r.contact);
       }
       if (r.type === "otherPatient" && !warn) {
-        setWarn(`이 번호는 다른 환자(${r.maskedName}님) 번호예요. 보내도 되는 분인지 한 번 더 확인해 주세요.`);
+        setWarn(`이 번호는 다른 환자${r.maskedName === UNNAMED ? "" : `(${r.maskedName}님)`} 번호예요. 보내도 되는 분인지 한 번 더 확인해 주세요.`);
         return;
       }
       setIsNew(true);

@@ -4,7 +4,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { careLinkExpiry, careLinkUrl, newCareToken } from "@/lib/care/link";
-import { maskMiddle, maskPhone } from "@/lib/care/mask";
+import { maskMiddle, maskPhone, realName } from "@/lib/care/mask";
 import { MAX_CARE_RECIPIENTS, relationLabel, type DeliveryResult, type RecipientPicks } from "@/lib/care/recipients";
 import { sendSms } from "@/lib/sms/solapi";
 
@@ -109,7 +109,9 @@ export async function resolveTargets(i: Omit<DeliverInput, "shareId" | "selfToke
 /** 실제 보내기 — 한 사람씩. 실패해도 다른 사람은 계속. */
 export async function deliverCare(i: DeliverInput, targets: Target[]): Promise<DeliveryResult[]> {
   const { admin, institutionId, userId, shareId, patient } = i;
-  const masked = maskMiddle(patient.name);
+  // 이름 없이 등록한 분(고객님(1234))은 문자에 이름 대신 "환자분"
+  const named = realName(patient.name);
+  const who = named ? `${maskMiddle(named)}님` : "환자분";
   const tail = i.contactPhone ? `\n문의: ${i.institutionName} ${i.contactPhone}` : "";
   const now = new Date().toISOString();
   const out: DeliveryResult[] = [];
@@ -118,7 +120,7 @@ export async function deliverCare(i: DeliverInput, targets: Target[]): Promise<D
     if (t.kind === "staff") {
       const row = { share_id: shareId, institution_id: institutionId, kind: "staff", name: t.name, user_id: t.userId, channel: "push", status: "sent", created_by: userId, sent_at: now };
       await admin.from("care_recipients").insert(row);
-      void notifyStaff(admin, institutionId, t.userId, `${masked}님 케어를 보냈어요`, `${i.careName} · 케어로그에서 함께 보기`, `/patients/${patient.id}`);
+      void notifyStaff(admin, institutionId, t.userId, `${who} 케어를 보냈어요`, `${i.careName} · 케어로그에서 함께 보기`, `/patients/${patient.id}`);
       out.push({ label: t.label, kind: "staff", ok: true });
       continue;
     }
@@ -127,8 +129,8 @@ export async function deliverCare(i: DeliverInput, targets: Target[]): Promise<D
     if (!token) { out.push({ label: t.label, kind: t.kind, ok: false, error: "링크 없음" }); continue; }
     const link = careLinkUrl(token);
     const text = own
-      ? `[${i.institutionName}] ${patient.name}님, ${i.when ? `${i.when} ` : ""}나눈 이야기를 '${i.careName}'로 담아 보내 드려요. 아래에서 확인해 주세요.\n${link}${tail}`
-      : `[${i.institutionName}] ${masked}님이 함께 보시도록 요청하신 '${i.careName}'예요. ${i.when ? `${i.when} ` : ""}상담 내용이에요.\n${link}${tail}`;
+      ? `[${i.institutionName}] ${named ? `${named}님` : "안녕하세요"}, ${i.when ? `${i.when} ` : ""}나눈 이야기를 '${i.careName}'로 담아 보내 드려요. 아래에서 확인해 주세요.\n${link}${tail}`
+      : `[${i.institutionName}] ${who}이 함께 보시도록 요청하신 '${i.careName}'예요. ${i.when ? `${i.when} ` : ""}상담 내용이에요.\n${link}${tail}`;
     const sms = await sendSms(t.phone, text, { from: i.from });
     const base = {
       share_id: shareId,

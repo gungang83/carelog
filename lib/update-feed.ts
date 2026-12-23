@@ -506,6 +506,18 @@ export const UPDATE_FEED: UpdateFeedEntry[] = [
     ],
     internal: "spec 046 · 세션 68s · 마이그레이션 20261221000001",
   },
+  {
+    id: "2026-12-23-summary-length",
+    date: "2026-12-23",
+    emoji: "📝",
+    title: "긴 상담도 요약이 끝까지",
+    items: [
+      "긴 상담의 요약이 중간에 끊기던 문제를 고쳤어요. 이제 훨씬 긴 상담도 끝까지 정리돼요.",
+      "혹시 길이 한도에 걸리면 기록 끝에 알려 드려요. 이미 끊긴 기록은 [상세 재요약]으로 다시 만들 수 있어요.",
+      "이름 없이 번호만 등록한 분은 '이름 미지정'으로 보여요.",
+    ],
+    internal: "세션 68u · max_tokens 1024→4000 · isPlaceholderName",
+  },
 ];
 
 // ── 결정 상태 (DB update_feed_decisions) ──────────────────────────────
